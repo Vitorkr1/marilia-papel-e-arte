@@ -11,6 +11,7 @@ try {
       o,
     );
     if (!user) throw Error("Crie a conta primeiro");
+    if (!user.digest) throw Error("Crie uma conta administrativa com e-mail e senha (não somente Google)");
     await col("users").updateOne(
       { _id: user._id },
       { $set: { role: "admin" } },
