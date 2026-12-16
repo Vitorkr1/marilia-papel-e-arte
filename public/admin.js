@@ -1,0 +1,424 @@
+const labels = {
+  dashboard: "Visão geral",
+  items: "Produtos",
+  cats: "Categorias",
+  courses: "Oficinas",
+  orders: "Pedidos",
+  enrollments: "Inscrições",
+};
+const singular = { items: "produto", cats: "categoria", courses: "oficina" };
+let activeTab = location.hash.slice(1);
+if (!labels[activeTab]) activeTab = "dashboard";
+let search = "";
+function nav(t) {
+  activeTab = t;
+  search = "";
+  location.hash = t;
+  renderAdmin();
+}
+async function refresh() {
+  await loadStore(true);
+  renderAdmin();
+}
+function modal(title, content) {
+  $("adminModalContent").innerHTML =
+    `<div class="modal-body admin-modal"><div class="modal-head"><h2>${esc(title)}</h2><button class="close" data-close-admin aria-label="Fechar">×</button></div>${content}</div>`;
+  if (!$("adminModal").open) $("adminModal").showModal();
+}
+const badge = (text, style = "") =>
+  `<span class="status-pill ${style}">${esc(text)}</span>`;
+const imgCell = (x, sub) =>
+  `<div class="table-item"><img src="${asset(x.img)}" alt=""><div><strong>${esc(x.n)}</strong><small>${esc(sub || "")}</small></div></div>`;
+const editBtns = (t, x) =>
+  `<div class="row-actions"><button class="small-action" data-edit="${t}" data-id="${x.id}">Editar</button><button class="small-action danger" data-delete="${t}" data-id="${x.id}">Excluir</button></div>`;
+function head(title, desc, action = "") {
+  return `<div class="admin-heading"><div><h1>${title}</h1><p>${desc}</p></div>${action}</div>`;
+}
+function table(headers, rows, empty = "Nenhum registro encontrado.") {
+  return `<div class="table-wrap"><table class="admin-table"><thead><tr>${headers.map((h) => "<th>" + h + "</th>").join("")}</tr></thead><tbody>${rows.length ? rows.join("") : `<tr><td class="empty" colspan="${headers.length}">${empty}</td></tr>`}</tbody></table></div>`;
+}
+function dashboard() {
+  let revenue =
+    db.orders
+      .filter((x) => x.status !== "Cancelado")
+      .reduce((s, x) => s + x.total, 0) +
+    db.enrollments
+      .filter((x) => x.status !== "Cancelada")
+      .reduce((s, x) => s + x.total, 0);
+  const k = [
+    [
+      "Produtos ativos",
+      db.items.filter((x) => x.active).length,
+      db.cats.length + " categorias",
+    ],
+    ["Pedidos", db.orders.length, "Registros de teste"],
+    [
+      "Inscrições",
+      db.enrollments.length,
+      db.courses.filter((x) => x.active).length + " oficinas ativas",
+    ],
+    ["Receita simulada", money(revenue), "Sem transações reais"],
+  ];
+  return (
+    head(
+      "Visão geral",
+      "Acompanhe a operação da loja e gerencie o seu catálogo.",
+    ) +
+    `<div class="kpis">${k.map(([l, v, sub]) => `<div class="kpi"><small>${l}</small><strong>${v}</strong><span>${sub}</span></div>`).join("")}</div><div class="shortcut-grid"><button class="shortcut" data-new="items"><span>＋</span>Cadastrar produto</button><button class="shortcut" data-new="cats"><span>＋</span>Criar categoria</button><button class="shortcut" data-new="courses"><span>＋</span>Nova oficina</button></div><div class="admin-grid"><div class="admin-card"><div class="admin-card-head"><h2>Pedidos recentes</h2><button class="text-btn" data-tab="orders">Ver todos</button></div><div class="admin-card-body">${
+      db.orders
+        .slice(0, 5)
+        .map(
+          (o) =>
+            `<div class="recent-row"><div><b>${esc(o.name)}</b><small>${esc(o.id)} · ${esc(o.status)}</small></div><b>${money(o.total)}</b></div>`,
+        )
+        .join("") ||
+      '<p class="empty">Os pedidos feitos na loja aparecerão aqui.</p>'
+    }</div></div><div class="admin-card"><div class="admin-card-head"><h2>Oficinas e vagas</h2><button class="text-btn" data-tab="courses">Gerenciar</button></div><div class="admin-card-body">${db.courses.map((c) => `<div class="recent-row"><div><b>${esc(c.n)}</b><small>${esc(c.date)}</small></div>${badge(slots(c) + " de " + c.capacity + " vagas", slots(c) ? "" : "warn")}</div>`).join("") || '<p class="empty">Cadastre uma oficina.</p>'}</div></div><div class="admin-card"><div class="admin-card-head"><h2>Últimas inscrições</h2><button class="text-btn" data-tab="enrollments">Ver todas</button></div><div class="admin-card-body">${
+      db.enrollments
+        .slice(0, 4)
+        .map(
+          (o) =>
+            `<div class="recent-row"><div><b>${esc(o.name)}</b><small>${esc(o.course)}</small></div><b>${money(o.total)}</b></div>`,
+        )
+        .join("") || '<p class="empty">Inscrições simuladas aparecem aqui.</p>'
+    }</div></div><div class="admin-card"><div class="admin-card-head"><h2>Estoque baixo</h2><button class="text-btn" data-tab="items">Produtos</button></div><div class="admin-card-body">${
+      db.items
+        .filter((i) => i.stock <= 5)
+        .map(
+          (i) =>
+            `<div class="recent-row"><b>${esc(i.n)}</b>${badge(i.stock + " un.", "warn")}</div>`,
+        )
+        .join("") || '<p class="empty">Nenhum produto com estoque baixo.</p>'
+    }</div></div></div>`
+  );
+}
+function dataTable(t) {
+  let collection = db[t],
+    q = search.trim().toLowerCase(),
+    arr = collection.filter((x) =>
+      JSON.stringify({ ...x, img: undefined })
+        .toLowerCase()
+        .includes(q),
+    ),
+    headers = [],
+    rows = [],
+    desc = "";
+  if (t === "items") {
+    desc = "Cadastre, edite, precifique e controle o estoque dos produtos.";
+    headers = ["Produto", "Categoria", "Preço", "Estoque", "Status", "Ações"];
+    rows = arr.map(
+      (x) =>
+        `<tr><td>${imgCell(x, x.sku)}</td><td>${esc(catName(x.cid))}</td><td><b>${money(x.p)}</b></td><td>${badge(x.stock + " un.", x.stock <= 5 ? "warn" : "")}</td><td>${badge(x.active ? "Ativo" : "Inativo", x.active ? "" : "off")}</td><td>${editBtns(t, x)}</td></tr>`,
+    );
+  }
+  if (t === "cats") {
+    desc = "Organize as seções exibidas na vitrine da loja.";
+    headers = ["Categoria", "Descrição", "Produtos", "Ações"];
+    rows = arr.map(
+      (x) =>
+        `<tr><td>${imgCell(x, "")}</td><td>${esc(x.desc)}</td><td>${db.items.filter((i) => i.cid === x.id).length}</td><td>${editBtns(t, x)}</td></tr>`,
+    );
+  }
+  if (t === "courses") {
+    desc = "Gerencie as turmas, valores, descrição e disponibilidade de vagas.";
+    headers = [
+      "Oficina",
+      "Data / horário",
+      "Valor",
+      "Vagas restantes",
+      "Status",
+      "Ações",
+    ];
+    rows = arr.map(
+      (x) =>
+        `<tr><td>${imgCell(x, "Curso presencial")}</td><td>${esc(x.date)}</td><td><b>${money(x.p)}</b></td><td>${badge(slots(x) + " / " + x.capacity, slots(x) ? "" : "warn")}</td><td>${badge(x.active ? "Ativa" : "Inativa", x.active ? "" : "off")}</td><td>${editBtns(t, x)}</td></tr>`,
+    );
+  }
+  if (t === "orders") {
+    desc = "Confira os pedidos simulados e acompanhe o andamento.";
+    headers = [
+      "Pedido",
+      "Cliente",
+      "Recebimento",
+      "Pagamento",
+      "Total",
+      "Status",
+      "Ações",
+    ];
+    rows = arr.map(
+      (x) =>
+        `<tr><td><b>${esc(x.id)}</b><br><small>${formatDate(x.created)}</small></td><td>${esc(x.name)}</td><td>${esc(x.delivery)}</td><td>${esc(x.payment)}</td><td><b>${money(x.total)}</b></td><td>${badge(x.status, x.status === "Cancelado" ? "off" : x.status === "Simulado" ? "warn" : "")}</td><td><button class="small-action" data-record="orders" data-id="${esc(x.id)}">Detalhes</button></td></tr>`,
+    );
+  }
+  if (t === "enrollments") {
+    desc = "Consulte alunos, oficinas e status de inscrição.";
+    headers = [
+      "Inscrição",
+      "Participante",
+      "Oficina",
+      "Pagamento",
+      "Valor",
+      "Status",
+      "Ações",
+    ];
+    rows = arr.map(
+      (x) =>
+        `<tr><td><b>${esc(x.id)}</b><br><small>${formatDate(x.created)}</small></td><td>${esc(x.name)}</td><td>${esc(x.course)}</td><td>${esc(x.payment)}</td><td><b>${money(x.total)}</b></td><td>${badge(x.status, x.status === "Cancelada" ? "off" : x.status === "Simulada" ? "warn" : "")}</td><td><button class="small-action" data-record="enrollments" data-id="${esc(x.id)}">Detalhes</button></td></tr>`,
+    );
+  }
+  return (
+    head(
+      labels[t],
+      desc,
+      singular[t]
+        ? `<button class="btn primary" data-new="${t}">+ ${t === "cats" ? "Nova categoria" : t === "courses" ? "Nova oficina" : "Novo produto"}</button>`
+        : "",
+    ) +
+    `<div class="admin-card"><div class="admin-toolbar"><input id="adminSearch" placeholder="Buscar ${labels[t].toLowerCase()}..." aria-label="Buscar ${labels[t].toLowerCase()}" value="${esc(search)}"><small>${arr.length} de ${collection.length} registros</small></div><div id="tableArea">${table(headers, rows)}</div></div>`
+  );
+}
+function renderAdmin() {
+  document
+    .querySelectorAll("#adminNav button")
+    .forEach((b) =>
+      b.classList.toggle("selected", b.dataset.tab === activeTab),
+    );
+  $("adminView").innerHTML =
+    activeTab === "dashboard" ? dashboard() : dataTable(activeTab);
+  if ($("adminSearch"))
+    $("adminSearch").oninput = (e) => {
+      search = e.target.value;
+      const focus = e.target.selectionStart;
+      renderAdmin();
+      $("adminSearch").focus();
+      $("adminSearch").setSelectionRange(focus, focus);
+    };
+}
+function field(label, name, value = "", type = "text", attrs = "") {
+  return `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
+}
+function selectField(label, name, list, value) {
+  return `<label>${label}<select name="${name}" required>${list.map(([v, n]) => `<option value="${esc(v)}" ${String(v) === String(value) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
+}
+function imageField(x) {
+  return `<label>Imagem do cadastro</label><div class="form-img"><img id="imagePreview" src="${asset(x.img)}" alt="Prévia"><select id="imageChoice" aria-label="Imagem ilustrativa"><option value="keep">Manter imagem atual</option>${pictures.map((p) => `<option value="${p}">${p}</option>`).join("")}</select></div><label>Ou enviar imagem do computador<input id="uploadImage" type="file" accept="image/png,image/jpeg,image/webp"></label><span class="preview-hint">Fotos são reduzidas para uso nesta demonstração local.</span>`;
+}
+function editor(t, id) {
+  if (t === "items" && !db.cats.length)
+    return toast("Cadastre uma categoria antes de criar produtos.");
+  const original = db[t].find((x) => x.id === id),
+    x = original || {
+      n: "",
+      desc: "",
+      img: t === "courses" ? "craft" : "papelaria",
+      p: 0,
+      stock: 0,
+      sku: "",
+      cid: db.cats[0]?.id,
+      date: "",
+      capacity: 10,
+      active: true,
+    };
+  let fields = field(
+    t === "cats"
+      ? "Nome da categoria"
+      : t === "items"
+        ? "Nome do produto"
+        : "Título da oficina",
+    "n",
+    x.n,
+    "text",
+    'required maxlength="100"',
+  );
+  if (t === "items")
+    fields += `<div class="form-columns">${selectField(
+      "Categoria",
+      "cid",
+      db.cats.map((c) => [c.id, c.n]),
+      x.cid,
+    )}${field("Código / SKU", "sku", x.sku, "text", 'maxlength="40"')}</div><div class="form-columns">${field("Preço (R$)", "p", x.p, "number", 'required min="0" step="0.01"')}${field("Estoque", "stock", x.stock, "number", 'required min="0" step="1"')}</div>`;
+  if (t === "courses")
+    fields +=
+      field(
+        "Data, horário e duração",
+        "date",
+        x.date,
+        "text",
+        'required maxlength="100" placeholder="Ex.: 20/01, 14h · 2 horas"',
+      ) +
+      `<div class="form-columns">${field("Valor (R$)", "p", x.p, "number", 'required min="0" step="0.01"')}${field("Capacidade da turma", "capacity", x.capacity, "number", 'required min="1" step="1"')}</div>`;
+  fields +=
+    `<label>Descrição<textarea name="desc" maxlength="500" ${t === "courses" ? "required" : ""}>${esc(x.desc)}</textarea></label>` +
+    imageField(x);
+  if (t !== "cats")
+    fields += `<label class="checkline"><input type="checkbox" name="active" ${x.active ? "checked" : ""}> Exibir na loja virtual</label>`;
+  modal(
+    (original ? "Editar " : "Cadastrar ") + singular[t],
+    `<form id="editForm" class="form-grid">${fields}<div class="form-footer"><button type="button" class="btn secondary" data-close-admin>Cancelar</button><button class="btn primary" id="saveEdit">Salvar ${singular[t]}</button></div></form>`,
+  );
+  let img = x.img,
+    uploading = false;
+  $("imageChoice").onchange = (e) => {
+    if (e.target.value !== "keep") {
+      img = e.target.value;
+      $("imagePreview").src = asset(img);
+      $("uploadImage").value = "";
+    } else {
+      img = x.img;
+      $("imagePreview").src = asset(img);
+    }
+  };
+  $("uploadImage").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (
+      !/^image\/(png|jpeg|webp)$/.test(file.type) ||
+      file.size > 12 * 1024 * 1024
+    ) {
+      toast("Selecione JPG, PNG ou WebP de até 12 MB");
+      e.target.value = "";
+      return;
+    }
+    uploading = true;
+    $("saveEdit").disabled = true;
+    try {
+      const bmp = await createImageBitmap(file),
+        canvas = document.createElement("canvas"),
+        scale = Math.min(1, 700 / Math.max(bmp.width, bmp.height));
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      img = canvas.toDataURL("image/jpeg", 0.83);
+      bmp.close();
+      $("imagePreview").src = asset(img);
+    } catch {
+      toast("Não foi possível ler a imagem");
+    } finally {
+      uploading = false;
+      $("saveEdit").disabled = false;
+    }
+  };
+  $("editForm").onsubmit = async (e) => {
+    e.preventDefault();
+    if (uploading) return;
+    let f = new FormData(e.target),
+      record = { n: f.get("n").trim(), desc: f.get("desc").trim(), img };
+    if (!record.n) return toast("Informe um nome válido");
+    if (
+      t === "cats" &&
+      db.cats.some(
+        (c) =>
+          c.id !== original?.id && c.n.toLowerCase() === record.n.toLowerCase(),
+      )
+    )
+      return toast("Já existe uma categoria com esse nome");
+    if (t === "items")
+      Object.assign(record, {
+        cid: Number(f.get("cid")),
+        sku: f.get("sku").trim(),
+        p: Number(f.get("p")),
+        stock: Number(f.get("stock")),
+        active: f.has("active"),
+      });
+    if (t === "courses") {
+      Object.assign(record, {
+        date: f.get("date").trim(),
+        p: Number(f.get("p")),
+        capacity: Number(f.get("capacity")),
+        active: f.has("active"),
+      });
+      if (original && record.capacity < original.capacity - slots(original))
+        return toast(
+          "A capacidade não pode ser menor que as inscrições existentes.",
+        );
+    }
+    await mutate({
+      kind: t,
+      action: original ? "edit" : "create",
+      ref: original?.id,
+      entry: record,
+    });
+    $("adminModal").close();
+    nav(t);
+    toast(original ? "Alterações salvas" : "Cadastro criado na loja");
+  };
+}
+function deleteRecord(t, id) {
+  const x = db[t].find((i) => i.id === id);
+  if (!x) return;
+  if (t === "cats" && db.items.some((i) => i.cid === id))
+    return toast("Mova ou exclua os produtos desta categoria antes.");
+  if (t === "courses" && db.enrollments.some((i) => i.courseId === id))
+    return toast("Esta oficina possui inscrições. Desative-a em Editar.");
+  modal(
+    "Excluir " + singular[t],
+    `<p>Deseja excluir <b>${esc(x.n)}</b> da demonstração? Esta ação remove o cadastro da vitrine.</p><div class="form-footer"><button class="btn secondary" data-close-admin>Cancelar</button><button class="btn danger-action" id="confirmDelete">Excluir cadastro</button></div>`,
+  );
+  $("confirmDelete").onclick = async () => {
+    await mutate({ kind: t, action: "delete", ref: id });
+    $("adminModal").close();
+    renderAdmin();
+    toast("Cadastro excluído");
+  };
+}
+function record(t, id) {
+  let x = db[t].find((i) => String(i.id) === String(id));
+  if (!x) return;
+  let order = t === "orders",
+    opts = order
+      ? ["Simulado", "Em preparação", "Concluído", "Cancelado"]
+      : ["Simulada", "Confirmada", "Cancelada"];
+  let canceled = x.status === opts.at(-1);
+  modal(
+    order ? "Detalhes do pedido" : "Detalhes da inscrição",
+    `<div class="detail-list"><div><b>${esc(x.id)}</b><br>${esc(x.name)} · ${formatDate(x.created)}</div><div><b>${order ? "Produtos" : "Oficina"}</b><br>${order ? (x.products || []).map(esc).join("<br>") : esc(x.course)}</div><div><b>Pagamento</b><br>${esc(x.payment)} · ${money(x.total)}${order ? "<br>" + esc(x.delivery) : ""}</div>${order && x.contact ? "<div><b>Contato fictício</b><br>" + esc(x.contact) + "</div>" : ""}</div><form class="form-grid" id="statusForm" style="margin-top:15px">${
+      canceled
+        ? "<p>Registro cancelado.</p>"
+        : selectField(
+            "Status",
+            "status",
+            opts.map((s) => [s, s]),
+            x.status,
+          )
+    }<div class="form-footer"><button type="button" class="btn secondary" data-close-admin>Fechar</button>${canceled ? "" : '<button class="btn primary">Salvar status</button>'}</div></form>`,
+  );
+  $("statusForm").onsubmit = async (e) => {
+    e.preventDefault();
+    if (canceled) return;
+    let status = new FormData(e.target).get("status");
+    await mutate({ kind: t, action: "status", ref: id, status });
+    $("adminModal").close();
+    renderAdmin();
+    toast("Status atualizado");
+  };
+}
+document.addEventListener("click", (e) => {
+  let t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.tab) nav(t.dataset.tab);
+  if (t.dataset.new) editor(t.dataset.new);
+  if (t.dataset.edit) editor(t.dataset.edit, Number(t.dataset.id));
+  if (t.dataset.delete) deleteRecord(t.dataset.delete, Number(t.dataset.id));
+  if (t.dataset.record) record(t.dataset.record, t.dataset.id);
+  if (t.hasAttribute("data-close-admin")) $("adminModal").close();
+});
+window.addEventListener("hashchange", () => {
+  let t = location.hash.slice(1);
+  if (labels[t] && t !== activeTab) {
+    activeTab = t;
+    search = "";
+    refresh();
+  }
+});
+async function mutate(payload) {
+  await api("admin", { ...payload, version: db.version });
+  await loadStore(true);
+}
+refresh();
+$("logout").onclick = async () => {
+  await api("logout", {});
+  location.replace("/");
+};
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) location.reload();
+});
