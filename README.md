@@ -1,0 +1,22 @@
+# Marília Papel e Arte • versão 0.3
+Aplicação independente em Node.js 24, Express e MongoDB. O mesmo serviço entrega a vitrine, o painel e a API. Os dados antigos de simulação do navegador não são importados. Produtos e oficinas iniciais são fictícios. Não existe gateway de pagamento ativo.
+
+## Rodar localmente
+1. Use Node.js 24 e MongoDB Atlas ou um replica set que aceite transações. Um mongod standalone não serve.
+2. Execute `npm ci` e `cp .env.example .env`. Edite o arquivo local com MONGO_URL e DB_NAME. Não faça commit do .env. Use banco separado para desenvolvimento.
+3. Execute `npm start` e visite http://127.0.0.1:3000. Crie uma conta em Entrar. O primeiro início cria os índices e o catálogo inicial.
+4. Para testar, use `TEST_MONGO_URL='mongodb://127.0.0.1:27017/?replicaSet=rs0' npm test` em instância descartável capaz de criar e remover um banco test_ aleatório. O teste cria e remove esse banco.
+
+## Render e GitHub
+Use um repositório privado novo. Suba o conteúdo desta pasta com render.yaml na raiz. Confira que .env e node_modules não estão no commit. No Render, importe o repositório como Blueprint e revise o plano antes de confirmar. A configuração propõe um serviço free, sem contratação automática. No modo manual, configure um Web Service Node com npm ci --omit=dev, npm start, HOST=0.0.0.0, NODE_ENV=production, NODE_VERSION=24, DB_NAME=marilia_loja e health check /health.
+- Defina MONGO_URL somente nos segredos do serviço. Use a conexão do aplicativo do Atlas (mongodb+srv), credenciais próprias e acesso readWrite apenas ao banco escolhido. Codifique caracteres especiais na senha da URI. Autorize no Atlas a saída do serviço Render. Evite liberar toda a internet.
+- A origem usa RENDER_EXTERNAL_URL. Para domínio próprio defina APP_ORIGIN como a origem HTTPS exata sem barra final. Valide a configuração do proxy e os limites de requisição no ambiente real.
+- Confira /health e teste cadastro, saída, login, carrinho, compra simulada e inscrição. O pedido pelo WhatsApp gera uma mensagem para copiar. Os links comerciais da loja são reais.
+
+## Administrador
+Cadastre pessoalmente sua conta e copie seu identificador em Minha conta. No terminal confiável com acesso ao mesmo MongoDB, use `npm run admin -- seu-email identificador`. Confira os dois valores antes de executar. A promoção encerra as sessões anteriores. Entre novamente e abra /admin.html. No celular o link também fica no rodapé. Não há senha padrão e o cadastro público só cria clientes.
+
+## Limites antes da abertura comercial
+- Carrinho anônimo fica em memória até o login. Carrinho autenticado, contas, sessões, categorias, imagens dos cadastros, produtos, oficinas, pedidos, inscrições e auditoria administrativa usam MongoDB. Imagens de referência e marca fazem parte dos arquivos estáticos.
+- O total é recalculado no servidor. As reservas e baixas são transacionais. Alterações concorrentes podem exigir recarregar a página. Frete combinado à parte. O cancelamento repõe estoque ou vaga.
+- Não use dados reais de clientes nesta fase. Faltam verificação de e-mail, recuperação de senha, segundo fator do administrador, políticas de privacidade e retenção, backups com restauração testada, revisão independente e testes de carga. A limitação por IP fica em memória por instância. O catálogo e o histórico ainda são lidos sem paginação. Não integre pagamentos antes de validar todo o fluxo.
