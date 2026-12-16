@@ -1,4 +1,15 @@
-let cart = {},
+const guestCartKey = "marilia.guestCart";
+function readGuestCart() {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(guestCartKey) || "{}");
+    return Object.fromEntries(Object.entries(value).filter(([id,qty]) => /^\d+$/.test(id) && Number.isSafeInteger(qty) && qty>0));
+  } catch { return {}; }
+}
+function writeGuestCart(value) {
+  try { sessionStorage.setItem(guestCartKey, JSON.stringify(value)); } catch {}
+}
+function clearGuestCart() { try { sessionStorage.removeItem(guestCartKey); } catch {} }
+let cart = readGuestCart(),
   cat = 0,
   query = "",
   sort = "default";
@@ -239,7 +250,9 @@ function whatsapp() {
 }
 document.addEventListener("click", async (e) => {
   if (e.target.closest("[data-logout]")) {
+    await pending.catch(()=>{});
     await api("logout", {});
+    clearGuestCart();
     location.replace("/");
     return;
   }
@@ -272,6 +285,11 @@ document.addEventListener("click", async (e) => {
   if (t.dataset.course) register(Number(t.dataset.course));
   if (t.hasAttribute("data-close")) closeCart();
   if (t.hasAttribute("data-dismiss")) $("modal").close();
+  if (t.id === "linkGoogle") linkGoogle();
+  if (t.id === "copyAccount") {
+    try { await navigator.clipboard.writeText(db.user.accountId); toast("Identificador copiado"); }
+    catch { toast("Selecione e copie o identificador acima"); }
+  }
   if (t.id === "checkout") checkout();
   if (t.id === "whatsapp") whatsapp();
 });
@@ -283,7 +301,7 @@ $("accountBtn").onclick = () =>
     ? login()
     : openModal(
         "Minha conta",
-        `<p>${esc(db.user.name)} · ${esc(db.user.email)}</p><p>Identificador da conta <code>${esc(db.user.accountId)}</code></p><button data-logout class="btn secondary">Sair da conta</button><h3>Pedidos recentes</h3>${
+        `<p>${esc(db.user.name)} · ${esc(db.user.email)}</p><p>Identificador da conta <code>${esc(db.user.accountId)}</code></p><div class="account-actions"><button data-logout class="btn secondary">Sair da conta</button>${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button type="button" class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span class="account-link-status">Google vinculado</span>' : ""}<button type="button" class="text-btn" id="copyAccount">Copiar identificador</button></div><h3>Pedidos recentes</h3>${
           db.orders
             .slice(0, 3)
             .map(
@@ -321,7 +339,8 @@ function cartLines() {
   return listCart().map((i) => ({ id: i.id, qty: cart[i.id] }));
 }
 function persist() {
-  if (!db.user) return;
+  if (!db.user) { writeGuestCart(cart); return; }
+  clearGuestCart();
   const lines = cartLines(),
     key = JSON.stringify(lines);
   if (key === lastCart) return;
@@ -335,24 +354,65 @@ function persist() {
       throw e;
     });
 }
-function login(create = false) {
+async function googleStart(input, button, errorEl) {
+  button.disabled = true;
+  try {
+    if (input.mode === "login") writeGuestCart(cart);
+    const result = await api("auth/google/start", input);
+    const url = new URL(result.url);
+    if (url.origin !== "https://accounts.google.com") throw Error("Endereço de login inválido");
+    location.assign(url.href);
+  } catch (e) {
+    errorEl.textContent = e.message;
+    errorEl.hidden = false;
+    button.disabled = false;
+  }
+}
+function passwordToggle(input, button) {
+  button.onclick = () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    button.textContent = show ? "Ocultar" : "Mostrar";
+    button.setAttribute("aria-pressed", String(show));
+  };
+}
+function linkGoogle() {
+  openModal("Vincular sua conta Google", `<p class="auth-intro">Confirme a senha da loja e escolha a conta Google com o mesmo e-mail.</p><form id="googleLinkForm" class="form-grid"><label>Senha atual<input name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label><p class="auth-error" id="linkError" role="alert" hidden></p><button class="btn primary">Vincular conta Google</button></form>`);
+  $("googleLinkForm").onsubmit = (e) => {
+    e.preventDefault();
+    googleStart({mode:"link",password:new FormData(e.target).get("password")},e.target.querySelector("button"),$("linkError"));
+  };
+}
+function login(create = false, message = "") {
   openModal(
-    create ? "Criar conta" : "Entrar na loja",
-    `<form id="access" class="form-grid">${create ? '<label>Nome completo<input name="name" autocomplete="name" required maxlength="100"></label>' : ""}<label>E-mail<input name="email" type="email" required autocomplete="email"></label><label>Senha<input name="password" autocomplete="${create ? "new-password" : "current-password"}" type="password" required minlength="12" maxlength="128" placeholder="Mínimo de 12 caracteres"></label><button class="btn primary">${create ? "Criar minha conta" : "Entrar"}</button><button type="button" class="text-btn" data-switch="${create ? "login" : "register"}">${create ? "Já tenho conta" : "Criar conta"}</button></form>`,
+    create ? "Crie sua conta" : "Bem-vindo à loja",
+    `<div class="auth-intro"><p>${create ? "Cadastre-se para salvar sua sacola e acompanhar suas compras." : "Entre para acompanhar seus pedidos, inscrições e sua sacola."}</p></div>
+    <button class="google-btn" id="googleLogin" type="button" ${db.googleAuth ? "" : "disabled"}><span class="google-letter" aria-hidden="true">G</span><span>Continuar com Google</span></button>
+    ${db.googleAuth ? "" : '<small class="auth-hint">Google será ativado após a configuração da loja.</small>'}
+    <div class="auth-divider"><span>ou continue com e-mail</span></div>
+    <form id="access" class="form-grid">${create ? '<label>Nome completo<input name="name" autocomplete="name" required maxlength="100"></label>' : ""}
+    <label>E-mail<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="Seu e-mail"></label>
+    <label>Senha<div class="password-field"><input id="accessPassword" name="password" autocomplete="${create ? "new-password" : "current-password"}" type="password" required minlength="12" maxlength="128" placeholder="Mínimo de 12 caracteres"><button id="togglePassword" type="button" class="text-btn" aria-pressed="false">Mostrar</button></div></label>
+    <p class="auth-error" id="authError" role="alert" ${message ? "" : "hidden"}>${esc(message)}</p>
+    <button class="btn primary" type="submit">${create ? "Criar minha conta" : "Entrar"}</button>
+    <button type="button" class="text-btn" data-switch="${create ? "login" : "register"}">${create ? "Já tenho conta · Entrar" : "Ainda não tem conta? Cadastre-se"}</button></form>`,
   );
+  passwordToggle($("accessPassword"), $("togglePassword"));
+  $("googleLogin").onclick = () => googleStart({mode:"login"}, $("googleLogin"), $("authError"));
   $("access").onsubmit = async (e) => {
     e.preventDefault();
-    const btn = e.target.querySelector("button");
+    const btn = e.target.querySelector('button[type="submit"]');
     btn.disabled = true;
+    $("authError").hidden = true;
     try {
-      await api(
-        create ? "register" : "login",
-        Object.fromEntries(new FormData(e.target)),
-      );
+      await api(create ? "register" : "login", Object.fromEntries(new FormData(e.target)));
       await start(true);
       $("modal").close();
       if (qtyCount()) openCart();
       else toast("Você entrou na loja");
+    } catch (error) {
+      $("authError").textContent = error.message;
+      $("authError").hidden = false;
     } finally {
       btn.disabled = false;
     }
@@ -361,8 +421,8 @@ function login(create = false) {
 async function start(merge = false) {
   await loadStore();
   const guest = cart;
-  cart = Object.fromEntries((db.user?.cart || []).map((l) => [l.id, l.qty]));
-  if (merge)
+  cart = db.user ? Object.fromEntries((db.user.cart || []).map((l) => [l.id, l.qty])) : guest;
+  if (merge && db.user)
     for (const [k, v] of Object.entries(guest)) cart[k] = (cart[k] || 0) + v;
   document
     .querySelectorAll('a[href="admin.html"]')
@@ -373,7 +433,19 @@ async function start(merge = false) {
   render();
   if (!merge && location.search.includes("entrar") && !db.user) login();
 }
-start();
+const googleResult = new URLSearchParams(location.search).get("google");
+if (googleResult) history.replaceState(null, "", location.pathname + location.hash);
+start(googleResult === "success").then(() => {
+  const messages = {
+    invalid: "Não foi possível validar o acesso com Google. Tente novamente.",
+    cancelled: "A entrada com Google foi cancelada.",
+    conflict: "Já existe uma conta ou vínculo diferente para esse e-mail. Entre com sua senha e vincule em Minha conta.",
+    restricted: "Para acesso administrativo, entre com e-mail e senha.",
+  };
+  if (googleResult === "success" && db.user) { toast("Bem-vindo à loja!"); if(qtyCount())openCart(); }
+  else if (googleResult === "linked") toast("Conta Google vinculada com sucesso");
+  else if (messages[googleResult]) { if(db.user) toast(messages[googleResult]); else login(false,messages[googleResult]); }
+});
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
