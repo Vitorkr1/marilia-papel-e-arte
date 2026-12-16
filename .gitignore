@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+
+# Imagens reconstruídas de arquivos base64 durante npm ci
+public/assets/*.jpg
+public/assets/*.png
