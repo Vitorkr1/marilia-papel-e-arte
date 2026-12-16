@@ -20,6 +20,8 @@ export async function connect(
   const db = client.db(name),
     col = (k) => db.collection(k);
   await col("users").createIndex({ email: 1 }, { unique: true });
+  await col("users").createIndex({ googleSub: 1 }, { unique: true, sparse: true });
+  await col("oauthFlows").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   await col("sessions").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   await col("sessions").createIndex({ uid: 1 });
   for (const k of ["items", "cats", "courses", "orders", "enrollments"])
