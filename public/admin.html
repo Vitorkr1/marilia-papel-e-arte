@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Painel administrativo | Marília Papel e Arte</title>
+    <link rel="icon" href="assets/logo.png" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="admin.css" />
+  </head>
+  <body class="admin-page">
+    <aside class="sidebar">
+      <a href="admin.html" class="side-brand"
+        ><img src="assets/logo.png" alt="Marília Papel e Arte" />
+        <div><b>Marília</b><small>PAPEL E ARTE</small></div></a
+      >
+      <div class="side-label">ADMINISTRAÇÃO</div>
+      <nav id="adminNav">
+        <button data-tab="dashboard"><span>▦</span>Visão geral</button
+        ><button data-tab="items"><span>▤</span>Produtos</button
+        ><button data-tab="cats"><span>▧</span>Categorias</button
+        ><button data-tab="courses"><span>▣</span>Oficinas</button
+        ><button data-tab="orders"><span>☷</span>Pedidos</button
+        ><button data-tab="enrollments"><span>♙</span>Inscrições</button>
+      </nav>
+      <div class="side-bottom">
+        <a href="index.html">Ver loja virtual</a
+        ><small>CriaTech · Demonstração</small>
+      </div>
+    </aside>
+    <main class="admin-main">
+      <div class="admin-topbar">
+        <a href="index.html" class="mobile-brand"
+          ><img src="assets/logo.png" alt="Marília" /><b>Marília</b></a
+        ><span>Gestão da loja</span>
+        <div class="top-actions">
+          <a href="index.html" class="btn secondary">Ver loja</a
+          ><button id="logout" class="text-btn">Sair</button>
+        </div>
+      </div>
+      <div class="admin-content">
+        <div class="admin-notice">
+          <b>Ambiente de demonstração</b
+          ><span>Cadastros salvos no MongoDB. Pagamentos simulados.</span>
+        </div>
+        <div id="adminView"></div>
+      </div>
+    </main>
+    <dialog id="adminModal"><div id="adminModalContent"></div></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script src="data.js"></script>
+    <script src="admin.js"></script>
+  </body>
+</html>
