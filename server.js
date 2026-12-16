@@ -13,6 +13,7 @@ import {
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
+import { googleConfig, newGoogleFlow, exchangeGoogleCode } from "./google-auth.js";
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 let busy = 0;
 async function derive(password, salt) {
@@ -76,7 +77,10 @@ const clean = ({ _id, uid, ...rest }) => rest;
 export function createApp({ col, tx }, origin) {
   const app = express(),
     secure = origin.startsWith("https://"),
-    cookie = secure ? "__Host-session" : "dev-session";
+    cookie = secure ? "__Host-session" : "dev-session",
+    flowCookie = secure ? "__Host-google-flow" : "dev-google-flow",
+    google = googleConfig(),
+    flowCookieOptions = { path: "/", httpOnly: true, secure, sameSite: "lax" };
   if (
     new URL(origin).origin !== origin ||
     (!secure &&
@@ -128,7 +132,7 @@ export function createApp({ col, tx }, origin) {
       if (s)
         req.user = await col("users").findOne(
           { _id: s.uid },
-          { projection: { name: 1, email: 1, role: 1, cart: 1 } },
+          { projection: { name: 1, email: 1, role: 1, cart: 1, googleSub: 1 } },
         );
     }
     next();
@@ -141,7 +145,7 @@ export function createApp({ col, tx }, origin) {
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
     req.user?.role === "admin" ? next() : res.redirect("/?entrar=1"),
   );
-  const session = async (req, res, user) => {
+  const session = async (req, res, user, redirect = false) => {
     const token = randomBytes(32).toString("hex"),
       maxAge = 8 * 3600000;
     if (req.sid) await col("sessions").deleteOne({ _id: req.sid });
@@ -157,8 +161,9 @@ export function createApp({ col, tx }, origin) {
         secure,
         sameSite: "lax",
         maxAge,
-      })
-      .json({ ok: true });
+      });
+    if (redirect) return res.redirect(303, "/?google=success");
+    res.json({ ok: true });
   };
   app.post("/api/register", limit(6), async (req, res) => {
     const input = z.strictObject({ name, email, password }).parse(req.body);
@@ -178,9 +183,78 @@ export function createApp({ col, tx }, origin) {
     const input = z.strictObject({ email, password }).parse(req.body),
       u = await col("users").findOne({ email: input.email });
     const digest = await derive(input.password, u?.salt || "invalid");
-    if (!u || !timingSafeEqual(digest, Buffer.from(u.digest, "hex")))
+    if (!u?.digest || !/^[a-f0-9]{128}$/.test(u.digest) || !timingSafeEqual(digest, Buffer.from(u.digest, "hex")))
       fail("E-mail ou senha inválidos", 401);
     await session(req, res, u);
+  });
+  app.post("/api/auth/google/start", limit(12), async (req, res) => {
+    if (!google) fail("Login com Google ainda não configurado", 503);
+    const input = z.discriminatedUnion("mode", [
+      z.strictObject({ mode: z.literal("login") }),
+      z.strictObject({ mode: z.literal("link"), password }),
+    ]).parse(req.body);
+    if (input.mode === "link") {
+      if (!req.user || req.user.role !== "customer") fail("Entre como cliente para vincular", 403);
+      const u = await col("users").findOne({ _id: req.user._id });
+      const digest = await derive(input.password, u?.salt || "invalid");
+      if (!u?.digest || !/^[a-f0-9]{128}$/.test(u.digest) || !timingSafeEqual(digest, Buffer.from(u.digest,"hex")))
+        fail("Senha inválida", 401);
+      if (u.googleSub) fail("Google já vinculado", 409);
+    } else if (req.user) fail("Saia da conta para entrar com outra", 409);
+    const flow = newGoogleFlow(google, origin);
+    if (req.cookies[flowCookie])
+      await col("oauthFlows").deleteMany({ browser: hash(req.cookies[flowCookie]) });
+    await col("oauthFlows").insertOne({
+      _id: hash(flow.state), browser: hash(flow.browser), nonce: flow.nonce,
+      verifier: flow.verifier, mode: input.mode, sid: req.sid || null,
+      uid: input.mode === "link" ? req.user._id : null,
+      expires: new Date(Date.now()+10*60000),
+    });
+    res.cookie(flowCookie, flow.browser, { ...flowCookieOptions, maxAge: 10*60000 })
+      .json({ url: flow.url });
+  });
+  app.get("/api/auth/google/callback", limit(24), async (req,res) => {
+    res.set("Referrer-Policy", "no-referrer");
+    const finish = (status) => res.redirect(303, "/?google="+status);
+    res.clearCookie(flowCookie, flowCookieOptions);
+    try {
+      if (!google || typeof req.query.state !== "string" ||
+          !/^[A-Za-z0-9_-]{43}$/.test(req.query.state) ||
+          typeof req.cookies[flowCookie] !== "string") return finish("invalid");
+      const flow = await col("oauthFlows").findOneAndDelete({
+        _id: hash(req.query.state), browser: hash(req.cookies[flowCookie]),
+        expires: { $gt: new Date() },
+      });
+      if (!flow || (flow.sid || null) !== (req.sid || null)) return finish("invalid");
+      if (req.query.error) return finish("cancelled");
+      if (typeof req.query.code !== "string" || req.query.code.length > 4096) return finish("invalid");
+      const profile = await exchangeGoogleCode(google, origin, req.query.code, flow);
+      const address = email.parse(profile.email);
+      let user = await col("users").findOne({ googleSub: profile.sub });
+      if (flow.mode === "link") {
+        if (!req.user || !flow.uid.equals(req.user._id) || req.user.role !== "customer" ||
+            req.user.email !== address || (user && !user._id.equals(req.user._id))) return finish("conflict");
+        const linked = await col("users").updateOne({ _id: req.user._id, googleSub: { $exists: false }, role: "customer" },
+          { $set: { googleSub: profile.sub, googleLinkedAt: new Date() } });
+        return finish(linked.modifiedCount ? "linked" : "conflict");
+      }
+      if (req.user) return finish("invalid");
+      if (!user) {
+        // Never attach a Google identity to an existing password account by email alone.
+        if (await col("users").findOne({ email: address })) return finish("conflict");
+        const display = profile.name.trim().slice(0,100) || address.split("@")[0].slice(0,100);
+        const inserted = await col("users").insertOne({
+          name: display, email: address, googleSub: profile.sub, googleLinkedAt: new Date(),
+          role: "customer", cart: [],
+        });
+        user = { _id: inserted.insertedId, role: "customer" };
+      }
+      // Admin access remains on the separate password-based flow.
+      if (user.role !== "customer") return finish("restricted");
+      return await session(req,res,user,true);
+    } catch (err) {
+      return finish(err.code === 11000 ? "conflict" : "invalid");
+    }
   });
   app.post("/api/logout", async (req, res) => {
     if (req.sid) await col("sessions").deleteOne({ _id: req.sid });
@@ -197,7 +271,11 @@ export function createApp({ col, tx }, origin) {
     const full = req.query.scope === "admin";
     if (full && req.user?.role !== "admin") fail("Acesso restrito", 403);
     const u = req.user,
-      d = { user: u ? { ...clean(u), accountId: String(u._id) } : null };
+      d = {
+        googleAuth: Boolean(google),
+        user: u ? { name: u.name, email: u.email, role: u.role, cart: u.cart,
+          googleLinked: Boolean(u.googleSub), accountId: String(u._id) } : null,
+      };
     await tx(async (o) => {
       d.version = (await col("meta").findOne({ _id: "catalog" }, o)).version;
       for (const k of ["items", "cats", "courses", "orders", "enrollments"]) {
