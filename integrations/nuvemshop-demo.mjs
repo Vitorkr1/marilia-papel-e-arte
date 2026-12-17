@@ -1,3 +1,4 @@
+import { registerFullSync } from "./nuvemshop-full-sync.mjs";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 
 const API = "https://api.nuvemshop.com.br/2025-03";
@@ -114,7 +115,8 @@ export async function upsertDemoSample({config,record,products,col,now=new Date(
 export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),fetchImpl=fetch}) {
   const base="/api/integrations/nuvemshop";
   const needConfig=(req,res,next)=>config?next():res.status(503).json({error:"Integração demo não configurada."});
-  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo, somente leitura. Nenhum pedido ou estoque será alterado.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><button id="catalog-test" type="button" disabled>Testar leitura dos produtos</button></p><pre id="catalog-result" aria-live="polite"></pre><p><button id="import-demo" type="button" disabled>Importar amostra no MongoDB (teste)</button></p><p id="import-result" role="status"></p><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
+  registerFullSync(app,{col,admin,needConfig,limit,config,fetchImpl,openToken:openDemoToken});
+  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo, somente leitura. Nenhum pedido ou estoque será alterado.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><button id="catalog-test" type="button" disabled>Testar leitura dos produtos</button></p><pre id="catalog-result" aria-live="polite"></pre><p><button id="import-demo" type="button" disabled>Importar amostra no MongoDB (teste)</button></p><p id="import-result" role="status"></p><hr><h2>Catálogo completo (teste)</h2><p>Importação paginada no MongoDB, sem alterar a loja comercial. Se fechar esta página, poderá continuar depois.</p><button id="sync-full" type="button" disabled>Sincronizar catálogo completo</button><p id="sync-progress" role="status"></p><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
   app.get(base+"/status",admin,needConfig,async(req,res)=>{
     const record=await col("nuvemshopInstallations").findOne({kind:"demo",clientId:config.clientId,domain:config.domain},{projection:{storeId:1,connectedAt:1}});
     res.json({connected:Boolean(record),storeId:record?.storeId??null,connectedAt:record?.connectedAt??null});
@@ -165,3 +167,4 @@ export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),fetch
     }
   });
 }
+
