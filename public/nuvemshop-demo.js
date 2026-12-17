@@ -117,3 +117,30 @@ autoButton.addEventListener("click",async()=>{
 });
 refreshAuto();
 setInterval(()=>{if(!document.hidden&&!autoBusy)refreshAuto();},15000);
+
+const savedButton=document.getElementById("saved-catalog"), savedResult=document.getElementById("saved-result");
+const money=cents=>Number.isSafeInteger(cents)?(cents/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"—";
+savedButton.addEventListener("click",async()=>{
+  savedButton.disabled=true;
+  savedResult.textContent="Consultando exclusivamente o banco de testes...";
+  try {
+    const result=await syncRequest("/saved-catalog");
+    if(!result.ready) {
+      savedResult.textContent="Aguarde a conclusão da sincronização automática e consulte novamente.";
+      return;
+    }
+    const trigger=result.trigger==="automatic"?"Automática":result.trigger==="manual"?"Manual":"Não registrado nesta execução";
+    const lines=["Fonte: MongoDB (catálogo demo)","Última conclusão: "+formatTime(result.completedAt),"Tipo: "+trigger,
+      "Total: "+result.totalProducts+" produto(s), "+result.totalVariants+" variante(s).",""];
+    for(const p of result.products) {
+      lines.push(p.name+" (ID "+p.id+")","Gravado em: "+formatTime(p.syncedAt));
+      for(const v of p.variants) {
+        lines.push("SKU: "+(v.sku||"—"), "Estoque salvo: "+(v.stockManagement?(v.stock??"Não informado"):"Não controlado"),
+          "Preço: "+money(v.priceCents),"Preço promocional: "+money(v.promotionalPriceCents));
+      }
+      lines.push("");
+    }
+    savedResult.textContent=lines.join("\n");
+  } catch { savedResult.textContent="Não foi possível consultar o banco. Confira sua sessão."; }
+  finally { savedButton.disabled=false; }
+});
