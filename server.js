@@ -14,7 +14,8 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
 import { privacyEvents, privacyHandler } from "./integrations/nuvemshop-privacy.mjs";
-import { registerDemoOAuth } from "./integrations/nuvemshop-demo.mjs";
+import { registerDemoOAuth, demoConfig, openDemoToken } from "./integrations/nuvemshop-demo.mjs";
+import { createSyncEngine, startAutoWorker } from "./integrations/nuvemshop-full-sync.mjs";
 import { googleConfig, newGoogleFlow, exchangeGoogleCode } from "./google-auth.js";
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 let busy = 0;
@@ -536,6 +537,11 @@ export function createApp({ col, tx }, origin) {
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const database = await connect();
+  const config=demoConfig();
+  if(config) {
+    startAutoWorker(createSyncEngine({col:database.col,config,openToken:openDemoToken}),{onError:()=>console.warn("Sincronização demo: tentativa adiada.")});
+    // Process termination is checkpoint-safe; the lease expires after a restart.
+  }
   createApp(
     database,
     process.env.APP_ORIGIN || process.env.RENDER_EXTERNAL_URL,
@@ -545,3 +551,4 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     () => console.log("Loja iniciada"),
   );
 }
+
