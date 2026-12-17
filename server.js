@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
 import { privacyEvents, privacyHandler } from "./integrations/nuvemshop-privacy.mjs";
+import { registerDemoOAuth } from "./integrations/nuvemshop-demo.mjs";
 import { googleConfig, newGoogleFlow, exchangeGoogleCode } from "./google-auth.js";
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 let busy = 0;
@@ -148,6 +149,7 @@ export function createApp({ col, tx }, origin) {
     req.user ? next() : fail("Entre para continuar", 401);
   const admin = (req, res, next) =>
     req.user?.role === "admin" ? next() : fail("Acesso restrito", 403);
+  registerDemoOAuth(app, { col, admin, limit });
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
     req.user?.role === "admin" ? next() : res.redirect("/?entrar=1"),
   );
