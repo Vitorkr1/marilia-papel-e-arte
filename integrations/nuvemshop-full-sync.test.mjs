@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeProduct, readPage, pageOperations, registerFullSync, PAGE_SIZE } from "./nuvemshop-full-sync.mjs";
+import { normalizeProduct, readPage, pageOperations, registerFullSync, autoTick, AUTO_INTERVAL_MS, PAGE_SIZE } from "./nuvemshop-full-sync.mjs";
 
 const config={clientId:"59662",domain:"demo.lojavirtualnuvem.com.br",userAgent:"test (test@example.com)"};
 const record={kind:"demo",storeId:"8646235",clientId:config.clientId,domain:config.domain};
@@ -83,4 +83,31 @@ test("checkpoint só avança depois da gravação; retoma sem duplicar",async()=
   job.leaseUntil=new Date(0);failWrite=false;
   const retry=await call("sync-start");assert.equal(retry.response.page,1);
   const result=await call("sync-step");assert.equal(result.response.state,"done");assert.equal(result.response.products,1);assert.equal(saved.size,1);
+});
+
+test("agendamento respeita ativação, horário e retomada sem navegador",async()=>{
+  let j={state:"done",autoEnabled:false,nextAutoAt:new Date(0)},starts=0,steps=0;
+  const engine={installation:async()=>record,status:async()=>j,
+    start:async(r,automatic)=>{assert.equal(r,record);assert.equal(automatic,true);starts++;j={...j,state:"running"};return j;},
+    step:async()=>{steps++;return {...j,busy:false};}};
+  const now=new Date(1000000);
+  assert.equal(await autoTick(engine,now),false);assert.equal(starts,0);
+  j={...j,autoEnabled:true,nextAutoAt:new Date(now.getTime()+AUTO_INTERVAL_MS)};
+  assert.equal(await autoTick(engine,now),false);assert.equal(steps,0);
+  j={...j,nextAutoAt:now};
+  assert.equal(await autoTick(engine,now),true);assert.equal(starts,1);assert.equal(steps,1);
+  assert.equal(await autoTick(engine,now),true);assert.equal(starts,1);assert.equal(steps,2);
+  j.autoEnabled=false;
+  assert.equal(await autoTick(engine,now),false);assert.equal(steps,2);
+});
+
+test("worker não avança quando o lease está ocupado ou há falha",async()=>{
+  const engine={installation:async()=>record,status:async()=>({state:"running",autoEnabled:true}),
+    step:async()=>({state:"running",busy:true})};
+  assert.equal(await autoTick(engine),false);
+  engine.step=async()=>({state:"running",retrying:true});
+  assert.equal(await autoTick(engine),false);
+  engine.installation=async()=>null;
+  engine.step=async()=>assert.fail("não acessa loja desconectada");
+  assert.equal(await autoTick(engine),false);
 });
