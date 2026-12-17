@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createDecipheriv,hkdfSync} from "node:crypto";
-import {demoConfig,authorizeDemo,sealDemoToken} from "./nuvemshop-demo.mjs";
+import {demoConfig,authorizeDemo,sealDemoToken,openDemoToken,readDemoSample} from "./nuvemshop-demo.mjs";
 const config=demoConfig({NUVEMSHOP_CLIENT_ID:"59662",NUVEMSHOP_CLIENT_SECRET:"test-secret",NUVEMSHOP_DEMO_DOMAIN:"demo.lojavirtualnuvem.com.br",NUVEMSHOP_USER_AGENT:"Cria Tech (test@example.test)"});
 const token={user_id:12,token_type:"bearer",scope:"read_products",access_token:"fake-token"};
 function mock(domain=config.domain,patch={}){
@@ -30,4 +30,19 @@ test("cifra token com AES-GCM e AAD por instalação",()=>{
 test("configuração ausente ou domínio externo mantém etapa desativada",()=>{
   assert.equal(demoConfig({}),null);
   assert.equal(demoConfig({NUVEMSHOP_CLIENT_ID:"1",NUVEMSHOP_CLIENT_SECRET:"secret",NUVEMSHOP_DEMO_DOMAIN:"evil.test",NUVEMSHOP_USER_AGENT:"test"}),null);
+});
+test("recupera token cifrado apenas da instalação correta e consulta catálogo sem escrever",async()=>{
+  const record={kind:"demo",clientId:config.clientId,domain:config.domain,storeId:"12",sealed:sealDemoToken(config,"12","fake-token")};
+  assert.equal(openDemoToken(config,record),"fake-token");
+  assert.throws(()=>openDemoToken(config,{...record,storeId:"13"}));
+  const products=await readDemoSample(config,record,async(url,opts)=>{
+    assert.equal(url.pathname,"/2025-03/12/products");
+    assert.equal(url.searchParams.get("per_page"),"5");
+    assert.equal(opts.method,"GET");
+    assert.equal(opts.headers.Authorization,"Bearer fake-token");
+    return Response.json([{id:1,name:{pt:"Caderno"},variants:[{id:2,sku:"TESTE-01",price:"9.90",stock:10,stock_management:true}]}]);
+  });
+  assert.equal(products[0].name,"Caderno");
+  assert.equal(products[0].variants[0].stock,10);
+  assert.equal(JSON.stringify(products).includes("fake-token"),false);
 });
