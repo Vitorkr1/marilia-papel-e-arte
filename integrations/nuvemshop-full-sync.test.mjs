@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeProduct, readPage, pageOperations, registerFullSync, autoTick, AUTO_INTERVAL_MS, PAGE_SIZE } from "./nuvemshop-full-sync.mjs";
+import { normalizeProduct, readPage, pageOperations, registerFullSync, autoTick, readSavedDemoCatalog, AUTO_INTERVAL_MS, PAGE_SIZE } from "./nuvemshop-full-sync.mjs";
 
 const config={clientId:"59662",domain:"demo.lojavirtualnuvem.com.br",userAgent:"test (test@example.com)"};
 const record={kind:"demo",storeId:"8646235",clientId:config.clientId,domain:config.domain};
@@ -110,4 +110,31 @@ test("worker não avança quando o lease está ocupado ou há falha",async()=>{
   engine.installation=async()=>null;
   engine.step=async()=>assert.fail("não acessa loja desconectada");
   assert.equal(await autoTick(engine),false);
+});
+
+test("consulta somente produtos da última execução concluída no MongoDB demo",async()=>{
+  const done={state:"done",runId:"complete",lastCompletedAt:new Date(),lastCompletedTrigger:"automatic",products:1,variants:1};
+  const col=name=>{
+    if(name==="nuvemshopDemoSyncJobs")return {findOne:async filter=>{
+      assert.equal(filter._id,"demo:59662:8646235");return done;
+    }};
+    assert.equal(name,"nuvemshopDemoFullCatalog");
+    return {find:(filter,opts)=>{
+      assert.deepEqual(filter,{source:"nuvemshop-demo",clientId:"59662",storeId:"8646235",lastSeenRun:"complete"});
+      assert.equal(opts.projection.variants.$slice,30);
+      return {sort:()=>({limit:n=>{assert.equal(n,20);return {toArray:async()=>[{...normalizeProduct(product(1)),syncedAt:done.lastCompletedAt}]};}})};
+    }};
+  };
+  const r=await readSavedDemoCatalog({col,config,record});
+  assert.equal(r.ready,true);assert.equal(r.source,"mongodb");assert.equal(r.trigger,"automatic");
+  assert.equal(r.products[0].variants[0].stock,70);assert.equal(r.products[0].variants[0].priceCents,12200);
+});
+
+test("não apresenta catálogo parcialmente atualizado como concluído",async()=>{
+  const col=name=>{assert.equal(name,"nuvemshopDemoSyncJobs");return {findOne:async()=>({state:"running",runId:"new"})}};
+  assert.deepEqual(await readSavedDemoCatalog({col,config,record}),{ready:false,state:"running"});
+  let reads=0;
+  const racing=name=>name==="nuvemshopDemoSyncJobs"?{findOne:async()=>++reads===1?{state:"done",runId:"old"}:{state:"running",runId:"new"}}:
+    {find:()=>({sort:()=>({limit:()=>({toArray:async()=>[]})})})};
+  assert.deepEqual(await readSavedDemoCatalog({col:racing,config,record}),{ready:false,state:"running"});
 });

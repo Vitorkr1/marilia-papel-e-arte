@@ -91,7 +91,7 @@ export function createSyncEngine({col,config,fetchImpl,openToken}) {
     if (automatic) Object.assign(filter,{autoEnabled:true,nextAutoAt:{$lte:now}});
     try {
       const j = await jobs().findOneAndUpdate(filter,
-        {$set:{state:"running",runId:randomUUID(),page:1,products:0,variants:0,expected:null,updatedAt:now,leaseUntil:now,failures:0},
+        {$set:{state:"running",runId:randomUUID(),page:1,products:0,variants:0,expected:null,updatedAt:now,leaseUntil:now,failures:0,trigger:automatic?"automatic":"manual"},
          $unset:{lock:""}},{upsert:!automatic,returnDocument:"after",writeConcern});
       return j ? safeJob(j) : status(record);
     } catch(e) {
@@ -129,7 +129,7 @@ export function createSyncEngine({col,config,fetchImpl,openToken}) {
       const finished = new Date();
       const changes = {state:page.more?"running":"done",expected:total,updatedAt:finished,
         leaseUntil:new Date(finished.getTime()+650),failures:0};
-      if(!page.more) Object.assign(changes,{lastCompletedAt:finished,nextAutoAt:new Date(finished.getTime()+AUTO_INTERVAL_MS)});
+      if(!page.more) Object.assign(changes,{lastCompletedAt:finished,lastCompletedTrigger:j.trigger??null,nextAutoAt:new Date(finished.getTime()+AUTO_INTERVAL_MS)});
       const advanced = await jobs().findOneAndUpdate(owned,{$inc:{page:1,products:page.products.length,
         variants:page.products.reduce((n,p)=>n+p.variants.length,0)},$set:changes,$unset:release},{returnDocument:"after",writeConcern});
       return advanced ? safeJob(advanced) : status(record);
@@ -168,6 +168,24 @@ export function startAutoWorker(engine,{onError=()=>{}}={}) {
   return ()=>{stopped=true;clearTimeout(timer);};
 }
 
+// Read only the latest completed run in the isolated demo catalog; never call Nuvemshop.
+export async function readSavedDemoCatalog({col,config,record}) {
+  const job=await col("nuvemshopDemoSyncJobs").findOne({_id:jobId(config,record)});
+  if(job?.state!=="done"||!job.runId) return {ready:false,state:job?.state??"idle"};
+  const docs=await col("nuvemshopDemoFullCatalog").find({
+    source:"nuvemshop-demo",clientId:config.clientId,storeId:record.storeId,lastSeenRun:job.runId
+  },{projection:{_id:0,productId:1,name:1,syncedAt:1,variants:{$slice:30}}})
+    .sort({_id:1}).limit(20).toArray();
+  // A new run could start while the query is in flight. Do not present a partial result as complete.
+  const latest=await col("nuvemshopDemoSyncJobs").findOne({_id:jobId(config,record)},{projection:{state:1,runId:1}});
+  if(latest?.state!=="done"||latest.runId!==job.runId)return {ready:false,state:latest?.state??"idle"};
+  return {ready:true,source:"mongodb",completedAt:job.lastCompletedAt??job.updatedAt,
+    trigger:job.lastCompletedTrigger??null,totalProducts:job.products,totalVariants:job.variants,
+    products:docs.map(p=>({id:p.productId,name:p.name,syncedAt:p.syncedAt,variants:p.variants.map(v=>({
+      id:v.id,sku:v.sku,stock:v.stock,stockManagement:v.stockManagement,priceCents:v.priceCents,promotionalPriceCents:v.promotionalPriceCents
+    }))}))};
+}
+
 export function registerFullSync(app,{col,admin,needConfig,limit,config,fetchImpl,openToken}) {
   const base="/api/integrations/nuvemshop";
   const engine=createSyncEngine({col,config,fetchImpl,openToken});
@@ -177,6 +195,10 @@ export function registerFullSync(app,{col,admin,needConfig,limit,config,fetchImp
     req.demoRecord=record;next();
   };
   app.get(base+"/sync-status",admin,needConfig,limit(120),active,async(req,res)=>res.json(await engine.status(req.demoRecord)));
+  app.get(base+"/saved-catalog",admin,needConfig,limit(60),active,async(req,res)=>{
+    res.set("Cache-Control","no-store");
+    return res.json(await readSavedDemoCatalog({col,config,record:req.demoRecord}));
+  });
   app.post(base+"/sync-start",admin,needConfig,limit(12),active,async(req,res)=>{
     try{return res.json(await engine.start(req.demoRecord));}
     catch{return res.status(503).json({error:"Não foi possível iniciar."});}
