@@ -1,6 +1,7 @@
 "use strict";
 const statusEl=document.getElementById("status"), connect=document.getElementById("connect");
 const base="/api/integrations/nuvemshop";
+const testButton=document.getElementById("catalog-test"), catalogResult=document.getElementById("catalog-result");
 const result=new URLSearchParams(location.search).get("result");
 if(result) history.replaceState(null,"",location.pathname);
 async function check(){
@@ -10,6 +11,7 @@ async function check(){
     const data=await response.json();
     statusEl.textContent=data.connected?"Loja demo conectada (ID "+data.storeId+").":(result==="failed"||result==="invalid"?"Autorização não concluída. Tente novamente.":"Loja demo ainda não conectada.");
     connect.disabled=false;
+    testButton.disabled=!data.connected;
     connect.textContent=data.connected?"Reconectar loja demo":"Conectar loja demo";
   }catch{statusEl.textContent="Integração indisponível. Confira a sessão e a configuração do servidor.";}
 }
@@ -22,5 +24,16 @@ connect.addEventListener("click",async()=>{
     if(url.origin!=="https://www.nuvemshop.com.br")throw Error();
     location.assign(url.href);
   }catch{statusEl.textContent="Não foi possível iniciar a autorização.";connect.disabled=false;}
+});
+testButton.addEventListener("click",async()=>{
+  testButton.disabled=true;
+  catalogResult.textContent="Consultando catálogo da loja demo...";
+  try{
+    const response=await fetch(base+"/catalog-test",{cache:"no-store"});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw Error();
+    catalogResult.textContent=data.products.length?JSON.stringify(data.products,null,2):"Leitura concluída. Nenhum produto cadastrado.";
+  }catch{catalogResult.textContent="Falha na leitura. Confira a autorização da loja e tente novamente.";}
+  finally{testButton.disabled=false;}
 });
 check();

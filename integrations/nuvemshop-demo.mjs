@@ -1,4 +1,4 @@
-import { createCipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 
 const API = "https://api.nuvemshop.com.br/2025-03";
 const OAUTH = "https://www.nuvemshop.com.br";
@@ -51,13 +51,60 @@ export function sealDemoToken(config, storeId, accessToken) {
   return {version:1,salt:salt.toString("base64"),iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),ciphertext:ciphertext.toString("base64")};
 }
 
+export function openDemoToken(config, record) {
+  if (record.kind !== "demo" || record.clientId !== config.clientId || record.domain !== config.domain ||
+      !idOk(record.storeId) || record.sealed?.version !== 1) throw Error("Instalação incompatível.");
+  const sealed=record.sealed;
+  const salt=Buffer.from(sealed.salt,"base64"),iv=Buffer.from(sealed.iv,"base64"),tag=Buffer.from(sealed.tag,"base64");
+  if(salt.length!==32||iv.length!==12||tag.length!==16)throw Error("Credencial inválida.");
+  const key=hkdfSync("sha256",config.secret,salt,"cria-tech/nuvemshop/demo-token/v1",32);
+  const decipher=createDecipheriv("aes-256-gcm",key,iv);
+  decipher.setAAD(Buffer.from([config.clientId,record.storeId,config.domain].join(":")));
+  decipher.setAuthTag(tag);
+  const value=Buffer.concat([decipher.update(Buffer.from(sealed.ciphertext,"base64")),decipher.final()]).toString("utf8");
+  if(!validToken(value))throw Error("Credencial inválida.");
+  return value;
+}
+
+export async function readDemoSample(config,record,fetchImpl=fetch) {
+  const accessToken=openDemoToken(config,record);
+  const url=new URL(API+"/"+record.storeId+"/products");
+  url.searchParams.set("page","1");
+  url.searchParams.set("per_page","5");
+  url.searchParams.set("fields","id,name,variants");
+  const response=await fetchImpl(url,{method:"GET",redirect:"error",signal:AbortSignal.timeout(12000),
+    headers:{Authorization:"Bearer "+accessToken,"User-Agent":config.userAgent,Accept:"application/json"}});
+  if(!response.ok)throw Error("Não foi possível ler o catálogo (HTTP "+response.status+").");
+  const products=await response.json();
+  if(!Array.isArray(products)||products.length>5)throw Error("Catálogo em formato inesperado.");
+  const label=value=>typeof value==="string"?value.slice(0,200):"";
+  return products.map(product=>({
+    id:String(product.id),name:label(product.name?.pt??product.name?.es??product.name?.en??product.name),
+    variants:(Array.isArray(product.variants)?product.variants:[]).slice(0,30).map(v=>({
+      id:String(v.id),sku:label(v.sku),price:label(String(v.price??"")),
+      stock:Number.isSafeInteger(v.stock)?v.stock:null,
+      stockManagement:v.stock_management===true,
+    })),
+  }));
+}
+
 export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),fetchImpl=fetch}) {
   const base="/api/integrations/nuvemshop";
   const needConfig=(req,res,next)=>config?next():res.status(503).json({error:"Integração demo não configurada."});
-  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo, somente leitura. Nenhum pedido ou estoque será alterado.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
+  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo, somente leitura. Nenhum pedido ou estoque será alterado.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><button id="catalog-test" type="button" disabled>Testar leitura dos produtos</button></p><pre id="catalog-result" aria-live="polite"></pre><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
   app.get(base+"/status",admin,needConfig,async(req,res)=>{
     const record=await col("nuvemshopInstallations").findOne({kind:"demo",clientId:config.clientId,domain:config.domain},{projection:{storeId:1,connectedAt:1}});
     res.json({connected:Boolean(record),storeId:record?.storeId??null,connectedAt:record?.connectedAt??null});
+  });
+  app.get(base+"/catalog-test",admin,needConfig,limit(12),async(req,res)=>{
+    const record=await col("nuvemshopInstallations").findOne({kind:"demo",clientId:config.clientId,domain:config.domain});
+    if(!record)return res.status(409).json({error:"Conecte a loja demo primeiro."});
+    try{
+      const products=await readDemoSample(config,record,fetchImpl);
+      return res.json({ok:true,storeId:record.storeId,products});
+    }catch{
+      return res.status(502).json({error:"Não foi possível consultar os produtos. Verifique a autorização da loja demo."});
+    }
   });
   app.post(base+"/start",admin,needConfig,limit(8),async(req,res)=>{
     if(!req.sid)return res.status(403).json({error:"Sessão inválida."});
