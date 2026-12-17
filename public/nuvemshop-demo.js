@@ -144,3 +144,40 @@ savedButton.addEventListener("click",async()=>{
   } catch { savedResult.textContent="Não foi possível consultar o banco. Confira sua sessão."; }
   finally { savedButton.disabled=false; }
 });
+
+const orderLoad=document.getElementById("order-load"),orderProduct=document.getElementById("order-product");
+const orderQuantity=document.getElementById("order-quantity"),orderSimulate=document.getElementById("order-simulate");
+const orderRepeat=document.getElementById("order-repeat"),orderResult=document.getElementById("order-result");
+let orderOptions=[],lastOrder=null,orderBusy=false;
+orderLoad.addEventListener("click",async()=>{
+  orderLoad.disabled=true;orderSimulate.disabled=true;orderProduct.disabled=true;
+  try {
+    const data=await syncRequest("/saved-catalog");
+    if(!data.ready)throw Error("Aguarde a sincronização completa.");
+    orderOptions=data.products.flatMap(p=>p.variants.map(v=>({productId:p.id,variantId:v.id,label:p.name+" — "+(v.sku||v.id)+" — estoque "+(v.stock??"—")})));
+    orderProduct.replaceChildren(...orderOptions.map((p,i)=>{const opt=document.createElement("option");opt.value=String(i);opt.textContent=p.label;return opt;}));
+    orderProduct.disabled=!orderOptions.length;orderSimulate.disabled=!orderOptions.length;
+    orderResult.textContent=orderOptions.length?"Selecione o produto e a quantidade.":"Nenhum produto disponível.";
+  }catch(e){orderResult.textContent=e.message;}
+  finally{orderLoad.disabled=false;}
+});
+async function simulateOrder(repeat=false){
+  if(orderBusy)return;
+  if(!repeat){
+    const choice=orderOptions[Number(orderProduct.value)],quantity=Number(orderQuantity.value);
+    if(!choice||!Number.isInteger(quantity)||quantity<1||quantity>1000){orderResult.textContent="Quantidade inválida.";return;}
+    lastOrder={requestId:crypto.randomUUID(),items:[{productId:choice.productId,variantId:choice.variantId,quantity}]};
+  }
+  if(!lastOrder)return;
+  orderBusy=true;orderSimulate.disabled=true;orderRepeat.disabled=true;orderLoad.disabled=true;
+  try{
+    const r=await fetch(base+"/simulate-order",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(lastOrder)});
+    const data=await r.json();if(!r.ok)throw Error(data.error||"Falha na simulação.");
+    orderResult.textContent=["SIMULAÇÃO LOCAL — nenhum pedido enviado",data.reused?"Referência reutilizada: nenhum novo registro.":"Pedido de teste salvo no MongoDB.", "Referência: "+data.reference,
+      ...data.items.map(x=>x.quantity+" × "+x.name+" — "+money(x.unitPriceCents)+" (estoque consultado: "+(x.stockAtSimulation??"—")+")"),"Total: "+money(data.totalCents),
+      "Pagamento: não realizado. Estoque: não alterado."].join("\n");
+  }catch(e){orderResult.textContent=e.message;}
+  finally{orderBusy=false;orderSimulate.disabled=!orderOptions.length;orderRepeat.disabled=!lastOrder;orderLoad.disabled=false;}
+}
+orderSimulate.addEventListener("click",()=>simulateOrder());
+orderRepeat.addEventListener("click",()=>simulateOrder(true));
