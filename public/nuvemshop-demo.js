@@ -50,3 +50,40 @@ importButton.addEventListener("click",async()=>{
   finally{importButton.disabled=false;}
 });
 check();
+
+
+const syncButton = document.getElementById("sync-full"), syncProgress = document.getElementById("sync-progress");
+function showSync(j) {
+  const count = (j.products ?? 0) + " produto(s), " + (j.variants ?? 0) + " variante(s)";
+  const expected = j.expected == null ? "" : " de " + j.expected + " produtos previstos";
+  syncProgress.textContent = j.state === "idle" ? "Nenhuma sincronização completa iniciada." :
+    j.state === "done" ? "Concluído: " + count + ". Salvos no catálogo de testes." :
+    j.state === "incomplete" ? "Catálogo alterado durante a leitura. Inicie novamente." :
+    "Progresso salvo: " + count + expected + ". Próxima página: " + j.page + ".";
+  syncButton.textContent = j.state === "running" ? "Continuar sincronização" : "Sincronizar catálogo completo";
+}
+async function syncRequest(path, post = false) {
+  const response = await fetch(base+path,post?{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}:{cache:"no-store"});
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || "Falha na sincronização.");
+  return data;
+}
+async function loadSync() {
+  try { showSync(await syncRequest("/sync-status")); syncButton.disabled=false; }
+  catch { syncProgress.textContent="Conecte a loja demo e recarregue esta página."; }
+}
+syncButton.addEventListener("click",async()=>{
+  syncButton.disabled=true;
+  testButton.disabled=true; importButton.disabled=true; connect.disabled=true;
+  try {
+    let j = await syncRequest("/sync-start",true);
+    showSync(j);
+    while(j.state === "running") {
+      await new Promise(resolve=>setTimeout(resolve,j.busy?2000:800));
+      j=await syncRequest("/sync-step",true);
+      showSync(j);
+    }
+  } catch(e){ syncProgress.textContent=e.message+" Clique em continuar para retomar."; syncButton.textContent="Continuar sincronização"; }
+  finally { syncButton.disabled=false; testButton.disabled=false; importButton.disabled=false; connect.disabled=false; }
+});
+loadSync();
