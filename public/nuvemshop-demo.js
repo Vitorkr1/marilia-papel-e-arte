@@ -87,3 +87,33 @@ syncButton.addEventListener("click",async()=>{
   finally { syncButton.disabled=false; testButton.disabled=false; importButton.disabled=false; connect.disabled=false; }
 });
 loadSync();
+
+const autoButton=document.getElementById("sync-auto"), autoStatus=document.getElementById("auto-status");
+let autoEnabled=false, autoBusy=false;
+const formatTime=value=>value?new Date(value).toLocaleString("pt-BR"):"—";
+function showAuto(j) {
+  autoEnabled=j.autoEnabled===true;
+  autoButton.textContent=autoEnabled?"Desativar sincronização automática":"Ativar sincronização automática";
+  autoButton.disabled=autoBusy;
+  autoStatus.textContent=(autoEnabled?"Ativada":"Desativada")+". Última conclusão: "+formatTime(j.lastCompletedAt)+
+    (autoEnabled&&j.state==="running"?". Importação em andamento.":autoEnabled?". Próxima execução prevista: "+formatTime(j.nextAutoAt)+".":".")+
+    (j.failures?" Aguardando nova tentativa após falha.":"");
+}
+async function refreshAuto() {
+  try {
+    const j=await syncRequest("/sync-status");
+    showAuto(j);
+    if(!syncButton.disabled)showSync(j);
+  } catch { autoStatus.textContent="Não foi possível consultar a sincronização automática."; }
+}
+autoButton.addEventListener("click",async()=>{
+  autoBusy=true;autoButton.disabled=true;
+  try {
+    const r=await fetch(base+"/sync-auto",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:!autoEnabled})});
+    if(!r.ok)throw Error();
+    showAuto(await r.json());
+  }catch{autoStatus.textContent="Não foi possível alterar a configuração.";}
+  finally{autoBusy=false;autoButton.disabled=false;}
+});
+refreshAuto();
+setInterval(()=>{if(!document.hidden&&!autoBusy)refreshAuto();},15000);
