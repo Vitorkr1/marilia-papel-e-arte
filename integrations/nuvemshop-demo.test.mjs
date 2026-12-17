@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createDecipheriv,hkdfSync} from "node:crypto";
+import {demoConfig,authorizeDemo,sealDemoToken} from "./nuvemshop-demo.mjs";
+const config=demoConfig({NUVEMSHOP_CLIENT_ID:"59662",NUVEMSHOP_CLIENT_SECRET:"test-secret",NUVEMSHOP_DEMO_DOMAIN:"demo.lojavirtualnuvem.com.br",NUVEMSHOP_USER_AGENT:"Cria Tech (test@example.test)"});
+const token={user_id:12,token_type:"bearer",scope:"read_products",access_token:"fake-token"};
+function mock(domain=config.domain,patch={}){
+  let n=0;
+  return async(url,options)=>{
+    if(n++===0){assert.equal(options.method,"POST");assert.equal(options.redirect,"error");return Response.json({...token,...patch});}
+    assert.equal(url,"https://api.nuvemshop.com.br/2025-03/12/store?fields=id,original_domain");
+    assert.equal(options.headers.Authorization,"Bearer fake-token");
+    return Response.json({id:12,original_domain:domain});
+  };
+}
+test("aceita apenas domínio de demo exato verificado pela API",async()=>{
+  assert.equal((await authorizeDemo(config,"once",mock())).storeId,"12");
+  await assert.rejects(authorizeDemo(config,"once",mock("wrong.lojavirtualnuvem.com.br")),/diferente/);
+  await assert.rejects(authorizeDemo(config,"once",mock(config.domain,{scope:"read_orders"})),/Permissões/);
+});
+test("cifra token com AES-GCM e AAD por instalação",()=>{
+  const encrypted=sealDemoToken(config,"12","fake-token");
+  assert.notEqual(encrypted.ciphertext,"fake-token");
+  const key=hkdfSync("sha256",config.secret,Buffer.from(encrypted.salt,"base64"),"cria-tech/nuvemshop/demo-token/v1",32);
+  const decipher=createDecipheriv("aes-256-gcm",key,Buffer.from(encrypted.iv,"base64"));
+  decipher.setAAD(Buffer.from([config.clientId,"12",config.domain].join(":")));
+  decipher.setAuthTag(Buffer.from(encrypted.tag,"base64"));
+  assert.equal(Buffer.concat([decipher.update(Buffer.from(encrypted.ciphertext,"base64")),decipher.final()]).toString(),"fake-token");
+});
+test("configuração ausente ou domínio externo mantém etapa desativada",()=>{
+  assert.equal(demoConfig({}),null);
+  assert.equal(demoConfig({NUVEMSHOP_CLIENT_ID:"1",NUVEMSHOP_CLIENT_SECRET:"secret",NUVEMSHOP_DEMO_DOMAIN:"evil.test",NUVEMSHOP_USER_AGENT:"test"}),null);
+});
