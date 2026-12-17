@@ -13,6 +13,7 @@ import {
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
+import { privacyEvents, privacyHandler } from "./integrations/nuvemshop-privacy.mjs";
 import { googleConfig, newGoogleFlow, exchangeGoogleCode } from "./google-auth.js";
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 let busy = 0;
@@ -115,6 +116,11 @@ export function createApp({ col, tx }, origin) {
       legacyHeaders: false,
       message: { error: "Muitas tentativas. Aguarde alguns minutos." },
     });
+  // External webhooks use their own HMAC authentication, not browser-session CSRF.
+  for (const kind of Object.keys(privacyEvents))
+    app.post("/integrations/nuvemshop/lgpd/" + kind, limit(120),
+      express.raw({ type: "application/json", limit: "128kb", inflate: false }),
+      privacyHandler(kind, { col }));
   app.use("/api", limit(600));
   app.use(["/api", "/admin.html", "/admin.js"], async (req, res, next) => {
     res.set("Cache-Control", "no-store");
