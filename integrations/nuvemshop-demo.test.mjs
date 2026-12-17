@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createDecipheriv,hkdfSync} from "node:crypto";
-import {demoConfig,authorizeDemo,sealDemoToken,openDemoToken,readDemoSample} from "./nuvemshop-demo.mjs";
+import {demoConfig,authorizeDemo,sealDemoToken,openDemoToken,readDemoSample,upsertDemoSample} from "./nuvemshop-demo.mjs";
 const config=demoConfig({NUVEMSHOP_CLIENT_ID:"59662",NUVEMSHOP_CLIENT_SECRET:"test-secret",NUVEMSHOP_DEMO_DOMAIN:"demo.lojavirtualnuvem.com.br",NUVEMSHOP_USER_AGENT:"Cria Tech (test@example.test)"});
 const token={user_id:12,token_type:"bearer",scope:"read_products",access_token:"fake-token"};
 function mock(domain=config.domain,patch={}){
@@ -45,4 +45,29 @@ test("recupera token cifrado apenas da instalação correta e consulta catálogo
   assert.equal(products[0].name,"Caderno");
   assert.equal(products[0].variants[0].stock,10);
   assert.equal(JSON.stringify(products).includes("fake-token"),false);
+});
+test("importa amostra de forma idempotente em coleção isolada e preserva promoção",async()=>{
+  const record={kind:"demo",clientId:config.clientId,domain:config.domain,storeId:"12"};
+  const stored=new Map();
+  const col=name=>({bulkWrite:async operations=>{
+    assert.equal(name,"nuvemshopDemoCatalog");
+    let upsertedCount=0,matchedCount=0;
+    for(const {updateOne:op} of operations){
+      const existing=stored.get(op.filter._id);
+      if(existing)matchedCount++;else upsertedCount++;
+      stored.set(op.filter._id,{...(existing??op.update.$setOnInsert),...op.update.$set});
+      assert.ok(op.upsert);
+    }
+    return {upsertedCount,matchedCount,modifiedCount:matchedCount};
+  }});
+  const products=[{id:"1",name:"Caderno",variants:[{id:"2",sku:"teste",price:"122.00",promotionalPrice:"113.00",stock:77,stockManagement:true}]}];
+  assert.equal((await upsertDemoSample({config,record,products,col})).inserted,1);
+  products[0].variants[0].stock=70;
+  assert.equal((await upsertDemoSample({config,record,products,col})).matched,1);
+  assert.equal(stored.size,1);
+  const saved=[...stored.values()][0];
+  assert.equal(saved.stock,70);
+  assert.equal(saved.priceCents,12200);
+  assert.equal(saved.promotionalPriceCents,11300);
+  await assert.rejects(upsertDemoSample({config,record:{...record,kind:"production"},products,col}));
 });

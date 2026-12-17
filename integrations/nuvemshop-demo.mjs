@@ -82,16 +82,39 @@ export async function readDemoSample(config,record,fetchImpl=fetch) {
     id:String(product.id),name:label(product.name?.pt??product.name?.es??product.name?.en??product.name),
     variants:(Array.isArray(product.variants)?product.variants:[]).slice(0,30).map(v=>({
       id:String(v.id),sku:label(v.sku),price:label(String(v.price??"")),
+      promotionalPrice:v.promotional_price==null?null:label(String(v.promotional_price)),
       stock:Number.isSafeInteger(v.stock)?v.stock:null,
       stockManagement:v.stock_management===true,
     })),
   }));
 }
 
+// Restricted diagnostic import: at most five products, only the demo installation.
+// A real catalogue uses an asynchronous paginated reconciliation job, not this route.
+export async function upsertDemoSample({config,record,products,col,now=new Date()}) {
+  if(record.kind!=="demo"||record.domain!==config.domain||record.clientId!==config.clientId||!idOk(record.storeId)||
+     !Array.isArray(products)||products.length>5) throw Error("Origem de teste incompatível.");
+  const ops=[],seen=new Set();
+  const price=v=>typeof v==="string"&&/^\d{1,6}(?:\.\d{1,2})?$/.test(v)?Math.round(Number(v)*100):null;
+  for(const p of products){
+    if(!idOk(p.id)||!Array.isArray(p.variants)||p.variants.length>30)throw Error("Produto inválido.");
+    for(const v of p.variants){
+      if(!idOk(v.id)||price(v.price)===null||(v.promotionalPrice!=null&&price(v.promotionalPrice)===null))throw Error("Variante inválida.");
+      const _id=["demo",config.clientId,record.storeId,p.id,v.id].join(":");
+      if(seen.has(_id))throw Error("Variante duplicada.");
+      seen.add(_id);
+      ops.push({updateOne:{filter:{_id},update:{$set:{source:"nuvemshop-demo",clientId:config.clientId,storeId:record.storeId,productId:p.id,variantId:v.id,name:p.name,sku:v.sku,priceCents:price(v.price),promotionalPriceCents:v.promotionalPrice==null?null:price(v.promotionalPrice),stock:v.stock,stockManagement:v.stockManagement,syncedAt:now},$setOnInsert:{createdAt:now}},upsert:true}});
+    }
+  }
+  if(!ops.length)return {products:products.length,variants:0,inserted:0,matched:0,modified:0};
+  const result=await col("nuvemshopDemoCatalog").bulkWrite(ops,{ordered:false,writeConcern:{w:"majority"}});
+  return {products:products.length,variants:ops.length,inserted:result.upsertedCount,matched:result.matchedCount,modified:result.modifiedCount};
+}
+
 export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),fetchImpl=fetch}) {
   const base="/api/integrations/nuvemshop";
   const needConfig=(req,res,next)=>config?next():res.status(503).json({error:"Integração demo não configurada."});
-  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo, somente leitura. Nenhum pedido ou estoque será alterado.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><button id="catalog-test" type="button" disabled>Testar leitura dos produtos</button></p><pre id="catalog-result" aria-live="polite"></pre><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
+  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo, somente leitura. Nenhum pedido ou estoque será alterado.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><button id="catalog-test" type="button" disabled>Testar leitura dos produtos</button></p><pre id="catalog-result" aria-live="polite"></pre><p><button id="import-demo" type="button" disabled>Importar amostra no MongoDB (teste)</button></p><p id="import-result" role="status"></p><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
   app.get(base+"/status",admin,needConfig,async(req,res)=>{
     const record=await col("nuvemshopInstallations").findOne({kind:"demo",clientId:config.clientId,domain:config.domain},{projection:{storeId:1,connectedAt:1}});
     res.json({connected:Boolean(record),storeId:record?.storeId??null,connectedAt:record?.connectedAt??null});
@@ -104,6 +127,17 @@ export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),fetch
       return res.json({ok:true,storeId:record.storeId,products});
     }catch{
       return res.status(502).json({error:"Não foi possível consultar os produtos. Verifique a autorização da loja demo."});
+    }
+  });
+  app.post(base+"/demo-import",admin,needConfig,limit(6),async(req,res)=>{
+    const record=await col("nuvemshopInstallations").findOne({kind:"demo",clientId:config.clientId,domain:config.domain});
+    if(!record)return res.status(409).json({error:"Conecte a loja demo primeiro."});
+    try{
+      const products=await readDemoSample(config,record,fetchImpl);
+      const stats=await upsertDemoSample({config,record,products,col});
+      return res.json({ok:true,collection:"nuvemshopDemoCatalog",...stats});
+    }catch{
+      return res.status(502).json({error:"Importação não concluída. Tente novamente e confira a conexão."});
     }
   });
   app.post(base+"/start",admin,needConfig,limit(8),async(req,res)=>{
