@@ -19,6 +19,7 @@ export async function connect(
   await client.connect();
   const db = client.db(name),
     col = (k) => db.collection(k);
+  await col("nuvemshopRealDemoOrders").createIndex({clientId:1,storeId:1,activeSlot:1},{unique:true,partialFilterExpression:{activeSlot:true}});
   await col("users").createIndex({ email: 1 }, { unique: true });
   await col("users").createIndex({ googleSub: 1 }, { unique: true, sparse: true });
   await col("oauthFlows").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
