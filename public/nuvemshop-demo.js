@@ -181,3 +181,36 @@ async function simulateOrder(repeat=false){
 }
 orderSimulate.addEventListener("click",()=>simulateOrder());
 orderRepeat.addEventListener("click",()=>simulateOrder(true));
+
+const realStatus=document.getElementById("real-order-status"),realResult=document.getElementById("real-order-result");
+const realConfirm=document.getElementById("real-order-confirm"),realSend=document.getElementById("real-order-send");
+let realAccess=false,realBusy=false,realRequest=null,needsReview=false;
+function changeRealButton(){realSend.disabled=!realAccess||realBusy||!realConfirm.checked||needsReview;}
+realConfirm.addEventListener("change",changeRealButton);
+async function realHistory(){
+  try{
+    const r=await syncRequest("/real-demo-orders");
+    realAccess=r.hasOrderAccess===true;
+    needsReview=r.orders.some(x=>x.state==="sending"||x.state==="review");
+    realResult.textContent=[realAccess?"Permissão para criar pedidos: autorizada.":"Falta a permissão de escrita de pedidos. Reconecte a loja após habilitar no aplicativo.",
+      ...r.orders.map(x=>x.reference+" — "+x.state+(x.externalOrderId?" — Pedido Nuvemshop "+x.externalOrderId:"")+(x.statusCode?" — HTTP "+x.statusCode:"")),
+      needsReview?"Existe uma tentativa sem confirmação. Confira o pedido na Nuvemshop antes de criar outro.":""].join("\n");
+  }catch(e){realAccess=false;realResult.textContent=e.message;}
+  changeRealButton();
+}
+realStatus.addEventListener("click",realHistory);
+realSend.addEventListener("click",async()=>{
+  if(realBusy||!realAccess||!realConfirm.checked||needsReview)return;
+  const choice=orderOptions[Number(orderProduct.value)],quantity=Number(orderQuantity.value);
+  if(!choice||!Number.isInteger(quantity)||quantity<1||quantity>5){realResult.textContent="Carregue o produto e informe de 1 a 5 unidades.";return;}
+  if(!realRequest)realRequest={reference:crypto.randomUUID(),productId:choice.productId,variantId:choice.variantId,quantity,confirmed:true};
+  realBusy=true;changeRealButton();
+  try{
+    const r=await fetch(base+"/real-demo-orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(realRequest)});
+    const data=await r.json();if(!r.ok)throw Error(data.error);
+    realResult.textContent=data.state==="created"?"Pedido real criado na Nuvemshop: "+data.externalOrderId+" | Número: "+(data.number??"—")+". Pagamento pendente.":data.state==="rejected"?"Nuvemshop recusou o pedido (HTTP "+data.statusCode+").":"Resultado incerto; confira o histórico e a loja. Não reenvie.";
+    needsReview=data.state==="review"||data.state==="sending";
+    if(!needsReview)realRequest=null;
+  }catch(e){realResult.textContent=e.message+" Consulte o histórico antes de tentar novamente.";needsReview=true;}
+  finally{realBusy=false;realConfirm.checked=false;changeRealButton();}
+});
