@@ -67,12 +67,15 @@ export async function readPage({config,record,token,page,fetchImpl = fetch}) {
 }
 
 const safeJob = j => j ? { state: j.state, page: j.page, products: j.products, variants: j.variants, expected: j.expected ?? null, updatedAt: j.updatedAt, autoEnabled:j.autoEnabled===true, nextAutoAt:j.nextAutoAt??null, lastCompletedAt:j.lastCompletedAt??null, failures:j.failures??0 } : { state: "idle", autoEnabled:false };
-const jobId = (config, record) => ["demo", config.clientId, id(record.storeId)].join(":");
+export const syncNamespace = config => config?.kind === "official"
+  ? {kind:"official",source:"nuvemshop-official",jobs:"nuvemshopOfficialSyncJobs",catalog:"nuvemshopOfficialCatalog"}
+  : {kind:"demo",source:"nuvemshop-demo",jobs:"nuvemshopDemoSyncJobs",catalog:"nuvemshopDemoFullCatalog"};
+const jobId = (config, record) => [syncNamespace(config).kind, config.clientId, id(record.storeId)].join(":");
 export function pageOperations({config,record,job,products,now}) {
   return products.map(p => ({
     updateOne: {
       filter: { _id: jobId(config, record) + ":" + p.productId },
-      update: { $set: { ...p, source: "nuvemshop-demo", clientId: config.clientId, storeId: record.storeId,
+      update: { $set: { ...p, source: syncNamespace(config).source, clientId: config.clientId, storeId: record.storeId,
         lastSeenRun: job.runId, lastSeenPage: job.page, syncedAt: now }, $setOnInsert: { createdAt: now } },
       upsert: true,
     },
@@ -81,11 +84,17 @@ export function pageOperations({config,record,job,products,now}) {
 
 // Shared by HTTP endpoints and the server-side scheduler; no synthetic HTTP sessions.
 export function createSyncEngine({col,config,fetchImpl,openToken}) {
-  const jobs = () => col("nuvemshopDemoSyncJobs");
-  const catalog = () => col("nuvemshopDemoFullCatalog");
-  const installation = () => col("nuvemshopInstallations").findOne({kind:"demo",clientId:config.clientId,domain:config.domain});
+  const ns = syncNamespace(config);
+  const jobs = () => col(ns.jobs);
+  const catalog = () => col(ns.catalog);
+  const installation = () => col("nuvemshopInstallations").findOne({kind:ns.kind,clientId:config.clientId,domain:config.domain});
   const status = async record => safeJob(await jobs().findOne({_id:jobId(config,record)}));
+  function assertScope(record) {
+    if(record.kind!==ns.kind||record.clientId!==config.clientId||record.domain!==config.domain)throw Error("Instalação incompatível.");
+  }
   async function start(record, automatic = false) {
+    assertScope(record);
+    if(ns.kind==="official"&&automatic)throw Error("Automação oficial não autorizada.");
     const _id = jobId(config,record), now = new Date();
     const filter = {_id,state:{$ne:"running"}};
     if (automatic) Object.assign(filter,{autoEnabled:true,nextAutoAt:{$lte:now}});
@@ -100,12 +109,15 @@ export function createSyncEngine({col,config,fetchImpl,openToken}) {
     }
   }
   async function setAuto(record,enabled) {
+    assertScope(record);
+    if(ns.kind==="official")throw Error("Automação oficial não autorizada.");
     const now=new Date();
     await jobs().updateOne({_id:jobId(config,record)},{$set:{autoEnabled:enabled,nextAutoAt:now},
       $setOnInsert:{state:"idle",page:1,products:0,variants:0,updatedAt:now}},{upsert:true,writeConcern});
     return status(record);
   }
   async function step(record) {
+    assertScope(record);
     const _id = jobId(config,record);
     const now = new Date(), lock = randomUUID();
     const j = await jobs().findOneAndUpdate({_id,state:"running",leaseUntil:{$lte:now}},
@@ -170,14 +182,16 @@ export function startAutoWorker(engine,{onError=()=>{}}={}) {
 
 // Read only the latest completed run in the isolated demo catalog; never call Nuvemshop.
 export async function readSavedDemoCatalog({col,config,record}) {
-  const job=await col("nuvemshopDemoSyncJobs").findOne({_id:jobId(config,record)});
+  const ns=syncNamespace(config);
+  if(record.kind!==ns.kind||record.clientId!==config.clientId||record.domain!==config.domain)throw Error("Instalação incompatível.");
+  const job=await col(ns.jobs).findOne({_id:jobId(config,record)});
   if(job?.state!=="done"||!job.runId) return {ready:false,state:job?.state??"idle"};
-  const docs=await col("nuvemshopDemoFullCatalog").find({
-    source:"nuvemshop-demo",clientId:config.clientId,storeId:record.storeId,lastSeenRun:job.runId
+  const docs=await col(ns.catalog).find({
+    source:ns.source,clientId:config.clientId,storeId:record.storeId,lastSeenRun:job.runId
   },{projection:{_id:0,productId:1,name:1,syncedAt:1,variants:{$slice:30}}})
     .sort({_id:1}).limit(20).toArray();
   // A new run could start while the query is in flight. Do not present a partial result as complete.
-  const latest=await col("nuvemshopDemoSyncJobs").findOne({_id:jobId(config,record)},{projection:{state:1,runId:1}});
+  const latest=await col(ns.jobs).findOne({_id:jobId(config,record)},{projection:{state:1,runId:1}});
   if(latest?.state!=="done"||latest.runId!==job.runId)return {ready:false,state:latest?.state??"idle"};
   return {ready:true,source:"mongodb",completedAt:job.lastCompletedAt??job.updatedAt,
     trigger:job.lastCompletedTrigger??null,totalProducts:job.products,totalVariants:job.variants,
