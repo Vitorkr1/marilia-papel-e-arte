@@ -1,3 +1,4 @@
+import { registerOfficialRoutes } from "./nuvemshop-official.mjs";
 import { registerRealDemoOrders } from "./nuvemshop-real-demo-order.mjs";
 import { registerDemoOrders } from "./nuvemshop-demo-orders.mjs";
 import { registerFullSync } from "./nuvemshop-full-sync.mjs";
@@ -17,6 +18,13 @@ export function demoConfig(env = process.env) {
       typeof domain !== "string" || !/^[a-z0-9-]+\.lojavirtualnuvem\.com\.br$/.test(domain) ||
       typeof userAgent !== "string" || !userAgent.trim() || /[\r\n]/.test(userAgent)) return null;
   return { clientId, secret, domain, userAgent };
+}
+
+export function officialConfig(env=process.env) {
+  const domain=env.NUVEMSHOP_OFFICIAL_DOMAIN;
+  if(!domain||domain===env.NUVEMSHOP_DEMO_DOMAIN)return null;
+  const base=demoConfig({...env,NUVEMSHOP_DEMO_DOMAIN:domain});
+  return base?{...base,kind:"official"}:null;
 }
 
 export async function authorizeDemo(config, code, fetchImpl = fetch) {
@@ -45,22 +53,22 @@ export async function authorizeDemo(config, code, fetchImpl = fetch) {
   return { storeId, accessToken:data.access_token, scope:data.scope };
 }
 
-export function sealDemoToken(config, storeId, accessToken) {
+function sealToken(config, storeId, accessToken, kind) {
   const salt=randomBytes(32), iv=randomBytes(12);
-  const key=hkdfSync("sha256",config.secret,salt,"cria-tech/nuvemshop/demo-token/v1",32);
+  const key=hkdfSync("sha256",config.secret,salt,"cria-tech/nuvemshop/"+kind+"-token/v1",32);
   const cipher=createCipheriv("aes-256-gcm",key,iv);
   cipher.setAAD(Buffer.from([config.clientId,storeId,config.domain].join(":")));
   const ciphertext=Buffer.concat([cipher.update(accessToken,"utf8"),cipher.final()]);
   return {version:1,salt:salt.toString("base64"),iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),ciphertext:ciphertext.toString("base64")};
 }
 
-export function openDemoToken(config, record) {
-  if (record.kind !== "demo" || record.clientId !== config.clientId || record.domain !== config.domain ||
+function openToken(config, record, kind) {
+  if (record.kind !== kind || record.clientId !== config.clientId || record.domain !== config.domain ||
       !idOk(record.storeId) || record.sealed?.version !== 1) throw Error("Instalação incompatível.");
   const sealed=record.sealed;
   const salt=Buffer.from(sealed.salt,"base64"),iv=Buffer.from(sealed.iv,"base64"),tag=Buffer.from(sealed.tag,"base64");
   if(salt.length!==32||iv.length!==12||tag.length!==16)throw Error("Credencial inválida.");
-  const key=hkdfSync("sha256",config.secret,salt,"cria-tech/nuvemshop/demo-token/v1",32);
+  const key=hkdfSync("sha256",config.secret,salt,"cria-tech/nuvemshop/"+kind+"-token/v1",32);
   const decipher=createDecipheriv("aes-256-gcm",key,iv);
   decipher.setAAD(Buffer.from([config.clientId,record.storeId,config.domain].join(":")));
   decipher.setAuthTag(tag);
@@ -68,6 +76,11 @@ export function openDemoToken(config, record) {
   if(!validToken(value))throw Error("Credencial inválida.");
   return value;
 }
+
+export const sealDemoToken=(config,storeId,token)=>sealToken(config,storeId,token,"demo");
+export const openDemoToken=(config,record)=>openToken(config,record,"demo");
+export const sealOfficialToken=(config,storeId,token)=>sealToken(config,storeId,token,"official");
+export const openOfficialToken=(config,record)=>openToken(config,record,"official");
 
 export async function readDemoSample(config,record,fetchImpl=fetch) {
   const accessToken=openDemoToken(config,record);
@@ -114,13 +127,14 @@ export async function upsertDemoSample({config,record,products,col,now=new Date(
   return {products:products.length,variants:ops.length,inserted:result.upsertedCount,matched:result.matchedCount,modified:result.modifiedCount};
 }
 
-export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),fetchImpl=fetch}) {
+export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),official=officialConfig(),fetchImpl=fetch}) {
   const base="/api/integrations/nuvemshop";
   const needConfig=(req,res,next)=>config?next():res.status(503).json({error:"Integração demo não configurada."});
+  registerOfficialRoutes(app,{col,admin,limit,config:official,fetchImpl,openToken:openOfficialToken});
   registerRealDemoOrders(app,{col,admin,needConfig,limit,config,openToken:openDemoToken,fetchImpl});
   registerDemoOrders(app,{col,admin,needConfig,limit,config});
   registerFullSync(app,{col,admin,needConfig,limit,config,fetchImpl,openToken:openDemoToken});
-  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo. A sincronização é somente leitura; a criação real de pedido exige confirmação no painel e pode baixar o estoque demo.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><button id="catalog-test" type="button" disabled>Testar leitura dos produtos</button></p><pre id="catalog-result" aria-live="polite"></pre><p><button id="import-demo" type="button" disabled>Importar amostra no MongoDB (teste)</button></p><p id="import-result" role="status"></p><hr><h2>Catálogo completo (teste)</h2><p>Importação paginada no MongoDB, sem alterar a loja comercial. Se fechar esta página, poderá continuar depois.</p><button id="sync-full" type="button" disabled>Sincronizar catálogo completo</button><p id="sync-progress" role="status"></p><h2>Sincronização automática</h2><p>A cada 15 minutos enquanto o servidor estiver ativo. No plano gratuito, o Render pode suspender a execução.</p><button id="sync-auto" type="button" disabled>Ativar sincronização automática</button><p id="auto-status" role="status"></p><h2>Conferir dados gravados</h2><p>Consulta exclusiva ao MongoDB: não chama a Nuvemshop nem sincroniza produtos. Mostra até 20 produtos e 30 variantes por produto da última execução concluída.</p><button id="saved-catalog" type="button">Ver estoque salvo no MongoDB</button><pre id="saved-result" aria-live="polite"></pre><hr><h2>Simular pedido (sem venda real)</h2><p>Calcula o pedido pelo estoque e preço do MongoDB. Não envia à Nuvemshop nem à Velo, não cobra e não altera o estoque.</p><button id="order-load" type="button">Carregar produtos de teste</button><p><label for="order-product">Produto</label> <select id="order-product" disabled></select></p><p><label for="order-quantity">Quantidade</label> <input id="order-quantity" type="number" min="1" max="1000" value="2"></p><button id="order-simulate" disabled>Simular pedido</button> <button id="order-repeat" disabled>Repetir referência (teste de duplicidade)</button><pre id="order-result" aria-live="polite"></pre><hr><h2>Pedido real na Nuvemshop de testes</h2><p>Usa o produto e quantidade escolhidos acima (máximo 5). Cria um pedido de homologação pendente, sem cobrança ou e-mail. Pode reduzir o estoque da loja demo. Não use na loja comercial.</p><p><button id="real-order-status" type="button">Conferir permissões e histórico</button></p><pre id="real-order-result" aria-live="polite"></pre><label><input id="real-order-confirm" type="checkbox"> Confirmo a criação de um pedido real na loja demo, com possível baixa no estoque.</label><p><button id="real-order-send" type="button" disabled>Criar pedido real na demo</button></p><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
+  app.get(base+"/setup",admin,(req,res)=>res.type("html").send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Integração Nuvemshop</title><main><h1>Integração Nuvemshop — teste</h1><p>Autorização exclusiva da loja demo. A sincronização é somente leitura; a criação real de pedido exige confirmação no painel e pode baixar o estoque demo.</p><p id="status" role="status">Verificando conexão...</p><button id="connect" type="button" disabled>Conectar loja demo</button><p><button id="catalog-test" type="button" disabled>Testar leitura dos produtos</button></p><pre id="catalog-result" aria-live="polite"></pre><p><button id="import-demo" type="button" disabled>Importar amostra no MongoDB (teste)</button></p><p id="import-result" role="status"></p><hr><h2>Catálogo completo (teste)</h2><p>Importação paginada no MongoDB, sem alterar a loja comercial. Se fechar esta página, poderá continuar depois.</p><button id="sync-full" type="button" disabled>Sincronizar catálogo completo</button><p id="sync-progress" role="status"></p><h2>Sincronização automática</h2><p>A cada 15 minutos enquanto o servidor estiver ativo. No plano gratuito, o Render pode suspender a execução.</p><button id="sync-auto" type="button" disabled>Ativar sincronização automática</button><p id="auto-status" role="status"></p><h2>Conferir dados gravados</h2><p>Consulta exclusiva ao MongoDB: não chama a Nuvemshop nem sincroniza produtos. Mostra até 20 produtos e 30 variantes por produto da última execução concluída.</p><button id="saved-catalog" type="button">Ver estoque salvo no MongoDB</button><pre id="saved-result" aria-live="polite"></pre><hr><h2>Simular pedido (sem venda real)</h2><p>Calcula o pedido pelo estoque e preço do MongoDB. Não envia à Nuvemshop nem à Velo, não cobra e não altera o estoque.</p><button id="order-load" type="button">Carregar produtos de teste</button><p><label for="order-product">Produto</label> <select id="order-product" disabled></select></p><p><label for="order-quantity">Quantidade</label> <input id="order-quantity" type="number" min="1" max="1000" value="2"></p><button id="order-simulate" disabled>Simular pedido</button> <button id="order-repeat" disabled>Repetir referência (teste de duplicidade)</button><pre id="order-result" aria-live="polite"></pre><hr><h2>Pedido real na Nuvemshop de testes</h2><p>Usa o produto e quantidade escolhidos acima (máximo 5). Cria um pedido de homologação pendente, sem cobrança ou e-mail. Pode reduzir o estoque da loja demo. Não use na loja comercial.</p><p><button id="real-order-status" type="button">Conferir permissões e histórico</button></p><pre id="real-order-result" aria-live="polite"></pre><label><input id="real-order-confirm" type="checkbox"> Confirmo a criação de um pedido real na loja demo, com possível baixa no estoque.</label><p><button id="real-order-send" type="button" disabled>Criar pedido real na demo</button></p><p><a href="/api/integrations/nuvemshop/official/setup">Conectar loja oficial</a></p><p><a href="/admin.html">Voltar ao painel</a></p></main><script src="/nuvemshop-demo.js" defer></script></html>`));
   app.get(base+"/status",admin,needConfig,async(req,res)=>{
     const record=await col("nuvemshopInstallations").findOne({kind:"demo",clientId:config.clientId,domain:config.domain},{projection:{storeId:1,connectedAt:1}});
     res.json({connected:Boolean(record),storeId:record?.storeId??null,connectedAt:record?.connectedAt??null});
@@ -154,21 +168,26 @@ export function registerDemoOAuth(app,{col,admin,limit,config=demoConfig(),fetch
     url.searchParams.set("state",state);
     res.json({url:url.href});
   });
-  app.get(base+"/callback",admin,needConfig,limit(12),async(req,res)=>{
+  app.get(base+"/callback",admin,limit(12),async(req,res)=>{
     res.set("Referrer-Policy","no-referrer");
-    const finish=status=>res.redirect(303,base+"/setup?result="+status);
+    let kind="demo";
+    const finish=status=>res.redirect(303,base+(kind==="official"?"/official/setup":"/setup")+"?result="+status);
     if(!req.sid||!stateOk(req.query.state))return finish("invalid");
     try {
-      const flow=await col("oauthFlows").findOneAndDelete({_id:digest(req.query.state),provider:"nuvemshop-demo",sid:req.sid,clientId:config.clientId,domain:config.domain,expires:{$gt:new Date()}});
-      if(!flow||!validToken(req.query.code)||req.query.error)return finish("invalid");
-      const result=await authorizeDemo(config,req.query.code,fetchImpl);
-      const sealed=sealDemoToken(config,result.storeId,result.accessToken);
-      await col("nuvemshopInstallations").updateOne({_id:"demo:"+config.clientId+":"+result.storeId},{$set:{kind:"demo",clientId:config.clientId,domain:config.domain,storeId:result.storeId,scope:result.scope,sealed,connectedAt:new Date()}},{upsert:true,writeConcern:{w:"majority"}});
+      const allowed=[config&&{provider:"nuvemshop-demo",clientId:config.clientId,domain:config.domain},
+        official&&{provider:"nuvemshop-official",clientId:official.clientId,domain:official.domain}].filter(Boolean);
+      if(!allowed.length)return finish("invalid");
+      const flow=await col("oauthFlows").findOneAndDelete({_id:digest(req.query.state),sid:req.sid,expires:{$gt:new Date()},$or:allowed});
+      if(!flow)return finish("invalid");
+      kind=flow.provider==="nuvemshop-official"?"official":"demo";
+      const target=kind==="official"?official:config;
+      if(!target||flow.domain!==target.domain||flow.clientId!==target.clientId||!validToken(req.query.code)||req.query.error)return finish("invalid");
+      const result=await authorizeDemo(target,req.query.code,fetchImpl);
+      const other=await col("nuvemshopInstallations").findOne({clientId:target.clientId,storeId:result.storeId,kind:{$ne:kind}});
+      if(other)return finish("failed");
+      const sealed=kind==="official"?sealOfficialToken(target,result.storeId,result.accessToken):sealDemoToken(target,result.storeId,result.accessToken);
+      await col("nuvemshopInstallations").updateOne({_id:kind+":"+target.clientId+":"+result.storeId},{$set:{kind,clientId:target.clientId,domain:target.domain,storeId:result.storeId,scope:result.scope,sealed,connectedAt:new Date()}},{upsert:true,writeConcern:{w:"majority"}});
       return finish("connected");
-    }catch{
-      // Neither OAuth code nor token nor API body is logged or sent to the client.
-      return finish("failed");
-    }
+    }catch{return finish("failed");}
   });
 }
-
