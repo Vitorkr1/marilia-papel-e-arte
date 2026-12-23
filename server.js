@@ -9,10 +9,12 @@ import {
   scrypt,
   timingSafeEqual,
   randomUUID,
+  randomInt,
 } from "node:crypto";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
+import { registerAccountRoutes, nextStatuses } from "./account.js";
 import { privacyEvents, privacyHandler } from "./integrations/nuvemshop-privacy.mjs";
 import { registerDemoOAuth, demoConfig, openDemoToken } from "./integrations/nuvemshop-demo.mjs";
 import { createSyncEngine, startAutoWorker } from "./integrations/nuvemshop-full-sync.mjs";
@@ -20,7 +22,7 @@ import { googleConfig, newGoogleFlow, exchangeGoogleCode } from "./google-auth.j
 const hash = (x) => createHash("sha256").update(x).digest("hex");
 let busy = 0;
 async function derive(password, salt) {
-  if (busy >= 2) fail("Tente novamente em instantes", 429);
+  if (busy >= 1) fail("Tente novamente em instantes", 429);
   busy++;
   try {
     return await promisify(scrypt)(password, salt, 64, {
@@ -140,7 +142,7 @@ export function createApp({ col, tx }, origin) {
       if (s)
         req.user = await col("users").findOne(
           { _id: s.uid },
-          { projection: { name: 1, email: 1, role: 1, cart: 1, googleSub: 1 } },
+          { projection: { name: 1, email: 1, role: 1, cart: 1, googleSub: 1, hasPassword: { $eq: [{ $type: "$digest" }, "string"] } } },
         );
     }
     next();
@@ -151,6 +153,7 @@ export function createApp({ col, tx }, origin) {
   const admin = (req, res, next) =>
     req.user?.role === "admin" ? next() : fail("Acesso restrito", 403);
   registerDemoOAuth(app, { col, admin, limit });
+  registerAccountRoutes(app, { col, tx, auth, admin, limit, derive, fail });
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
     req.user?.role === "admin" ? next() : res.redirect("/?entrar=1"),
   );
@@ -283,7 +286,7 @@ export function createApp({ col, tx }, origin) {
       d = {
         googleAuth: Boolean(google),
         user: u ? { name: u.name, email: u.email, role: u.role, cart: u.cart,
-          googleLinked: Boolean(u.googleSub), accountId: String(u._id) } : null,
+          googleLinked: Boolean(u.googleSub), hasPassword: Boolean(u.hasPassword), accountId: String(u._id) } : null,
       };
     await tx(async (o) => {
       d.version = (await col("meta").findOne({ _id: "catalog" }, o)).version;
@@ -441,7 +444,7 @@ export function createApp({ col, tx }, origin) {
         if (
           action !== "status" ||
           !choices.includes(status) ||
-          old.status === choices.at(-1)
+          !nextStatuses(k, old.status).includes(status)
         )
           fail("Status inválido");
         const cancel = status === choices.at(-1);
@@ -460,7 +463,7 @@ export function createApp({ col, tx }, origin) {
           );
         await c.updateOne(
           { id: ref },
-          { $set: order ? { status } : { status, live: !cancel } },
+          { $set: order ? { status, updated: new Date() } : { status, live: !cancel, updated: new Date() } },
           o,
         );
       } else if (action === "delete") {
@@ -492,7 +495,7 @@ export function createApp({ col, tx }, origin) {
           x.used = action === "edit" ? old.used : 0;
           if (x.capacity < x.used) fail("Capacidade insuficiente");
         }
-        if (action === "create") await c.insertOne({ ...x, id: Date.now() }, o);
+        if (action === "create") await c.insertOne({ ...x, id: randomInt(1000000000, 2 ** 48 - 1) }, o);
         else await c.updateOne({ id: ref }, { $set: x }, o);
       }
       await col("audit").insertOne(
@@ -551,4 +554,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     () => console.log("Loja iniciada"),
   );
 }
+
 
