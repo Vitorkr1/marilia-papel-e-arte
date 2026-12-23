@@ -28,6 +28,12 @@ export function registerAccountRoutes(app, { col, tx, auth, admin, limit, derive
     });
     res.json({ ok: true });
   });
+  app.post("/api/account/sessions/revoke", auth, limit(5), async(req,res)=>{
+    z.strictObject({}).parse(req.body);
+    if(!req.sid) fail("Sessão inválida",401);
+    const result=await col("sessions").deleteMany({uid:req.user._id,_id:{$ne:req.sid}});
+    res.json({revoked:result.deletedCount});
+  });
   app.get("/api/admin/activity", admin, limit(30), async (req, res) => {
     const [orders, enrollments] = await Promise.all([
       col("orders").countDocuments({ status: "Simulado" }),
