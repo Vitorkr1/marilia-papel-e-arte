@@ -6,11 +6,15 @@ const labels = {
   orders: "Pedidos",
   enrollments: "Inscrições",
   customers: "Clientes",
+  reports: "Relatórios",
+  audit: "Histórico",
+  integrations: "Integrações",
 };
 const singular = { items: "produto", cats: "categoria", courses: "oficina" };
 let activeTab = location.hash.slice(1);
 if (!labels[activeTab]) activeTab = "dashboard";
-let search = "", tablePage = 1, customerGeneration = 0;
+let search = "", tablePage = 1, customerGeneration = 0, inventoryGeneration=0, overview=null;
+let inventoryFilters={category:0,stock:"all",status:"all",sort:"default"};
 function nav(t) {
   activeTab = t;
   search = ""; tablePage = 1;
@@ -19,6 +23,7 @@ function nav(t) {
 }
 async function refresh() {
   await loadStore(true);
+  overview=await api("admin/overview");
   renderAdmin();
 }
 function modal(title, content) {
@@ -49,9 +54,10 @@ function dashboard() {
   const k = [
     [
       "Produtos ativos",
-      db.items.filter((x) => x.active).length,
+      overview?.inventory.active ?? 0,
       db.cats.length + " categorias",
     ],
+    ["Clientes", overview?.customers ?? 0, "Contas cadastradas"],
     ["Pedidos", db.orders.length, "Registros de teste"],
     [
       "Inscrições",
@@ -65,7 +71,7 @@ function dashboard() {
       "Visão geral",
       "Acompanhe a operação da loja e gerencie o seu catálogo.",
     ) +
-    `<div class="kpis">${k.map(([l, v, sub]) => `<div class="kpi"><small>${l}</small><strong>${v}</strong><span>${sub}</span></div>`).join("")}</div><div class="shortcut-grid"><button class="shortcut" data-new="items"><span>＋</span>Cadastrar produto</button><button class="shortcut" data-new="cats"><span>＋</span>Criar categoria</button><button class="shortcut" data-new="courses"><span>＋</span>Nova oficina</button></div><div class="admin-grid"><div class="admin-card"><div class="admin-card-head"><h2>Pedidos recentes</h2><button class="text-btn" data-tab="orders">Ver todos</button></div><div class="admin-card-body">${
+    `<div class="kpis">${k.map(([l, v, sub]) => `<div class="kpi"><small>${l}</small><strong>${v}</strong><span>${sub}</span></div>`).join("")}</div><div class="shortcut-grid"><button class="shortcut" data-tab="reports"><span>↗</span>Relatórios da operação</button><button class="shortcut" data-tab="customers"><span>◎</span>Gerenciar clientes</button><button class="shortcut" data-new="items"><span>＋</span>Cadastrar produto</button><button class="shortcut" data-new="cats"><span>＋</span>Criar categoria</button><button class="shortcut" data-new="courses"><span>＋</span>Nova oficina</button></div><div class="admin-grid"><div class="admin-card"><div class="admin-card-head"><h2>Pedidos recentes</h2><button class="text-btn" data-tab="orders">Ver todos</button></div><div class="admin-card-body">${
       db.orders
         .slice(0, 5)
         .map(
@@ -83,8 +89,7 @@ function dashboard() {
         )
         .join("") || '<p class="empty">Inscrições simuladas aparecem aqui.</p>'
     }</div></div><div class="admin-card"><div class="admin-card-head"><h2>Estoque baixo</h2><button class="text-btn" data-tab="items">Produtos</button></div><div class="admin-card-body">${
-      db.items
-        .filter((i) => i.stock <= 5).slice(0, 10)
+      (overview?.low || [])
         .map(
           (i) =>
             `<div class="recent-row"><b>${esc(i.n)}</b>${badge(i.stock + " un.", "warn")}</div>`,
@@ -121,7 +126,7 @@ function dataTable(t) {
     headers = ["Categoria", "Descrição", "Produtos", "Ações"];
     rows = arr.map(
       (x) =>
-        `<tr><td>${imgCell(x, "")}</td><td>${esc(x.desc)}</td><td>${db.items.filter((i) => i.cid === x.id).length}</td><td>${editBtns(t, x)}</td></tr>`,
+        `<tr><td>${imgCell(x, "")}</td><td>${esc(x.desc)}</td><td>${overview?.categories.find(i=>i._id===x.id)?.count || 0}</td><td>${editBtns(t, x)}</td></tr>`,
     );
   }
   if (t === "courses") {
@@ -195,12 +200,48 @@ async function loadCustomers() {
       `<div class="catalog-pager"><span>${data.total} clientes · Página ${data.page} de ${pages}</span><button class="btn secondary" data-admin-page="${data.page-1}" ${data.page===1?"disabled":""}>Anterior</button><button class="btn secondary" data-admin-page="${data.page+1}" ${data.page>=pages?"disabled":""}>Próxima</button></div>`;
   } catch(e) { if(generation === customerGeneration) area.textContent = e.message; }
 }
+function pager(page,pages,total) {
+  return `<div class="catalog-pager"><span>${total} registros · Página ${page} de ${pages}</span><button class="btn secondary" data-admin-page="${page-1}" ${page===1?"disabled":""}>Anterior</button><button class="btn secondary" data-admin-page="${page+1}" ${page>=pages?"disabled":""}>Próxima</button></div>`;
+}
+function renderInventory(){
+  const selection=(name,choices,value)=> `<select name="${name}" aria-label="${name}">${choices.map(([k,n])=>`<option value="${esc(k)}" ${String(k)===String(value)?"selected":""}>${esc(n)}</option>`).join("")}</select>`;
+  $("adminView").innerHTML=head("Produtos","Gerencie o catálogo, estoque e preços.",'<button class="btn primary" data-new="items">+ Novo produto</button>')+`<div class="admin-card"><form class="admin-toolbar inventory-toolbar" id="inventorySearch"><input name="q" maxlength="100" placeholder="Buscar nome ou SKU" value="${esc(search)}" aria-label="Buscar produtos">${selection("category",[[0,"Todas as categorias"],...db.cats.map(c=>[c.id,c.n])],inventoryFilters.category)}${selection("stock",[["all","Todo estoque"],["low","Estoque baixo"],["empty","Sem estoque"]],inventoryFilters.stock)}${selection("status",[["all","Todos os status"],["active","Ativos"],["inactive","Inativos"]],inventoryFilters.status)}${selection("sort",[["default","Ordem padrão"],["asc","Menor preço"],["desc","Maior preço"]],inventoryFilters.sort)}<button class="btn secondary">Filtrar</button></form><div id="inventoryArea" aria-live="polite">Carregando…</div></div>`;
+  $("inventorySearch").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));search=f.q;delete f.q;inventoryFilters=f;tablePage=1;renderInventory();};
+  loadInventory();
+}
+async function loadInventory(){
+  const generation=++inventoryGeneration;
+  try{
+    const data=await api("catalog?"+new URLSearchParams({scope:"admin",page:tablePage,q:search,...inventoryFilters}));
+    if(activeTab!=="items"||generation!==inventoryGeneration)return;
+    db.items=data.rows;tablePage=data.page;
+    $("inventoryArea").innerHTML=table(["Produto","Categoria","Preço","Estoque","Status","Ações"],db.items.map(x=>`<tr><td>${imgCell(x,x.sku)}</td><td>${esc(catName(x.cid))}</td><td><b>${money(x.p)}</b></td><td>${badge(x.stock+" un.",x.stock<=5?"warn":"")}</td><td>${badge(x.active?"Ativo":"Inativo",x.active?"":"off")}</td><td>${editBtns("items",x)}</td></tr>`))+pager(data.page,data.pages,data.total);
+  } catch(e){if(generation===inventoryGeneration&&$("inventoryArea"))$("inventoryArea").textContent=e.message;}
+}
+function reports(){
+  if(!overview)return head("Relatórios","Dados indisponíveis no momento.");
+  const inv=overview.inventory, max=Math.max(1,...overview.daily.map(x=>x.total));
+  const chart=overview.daily.length?`<div class="report-bars">${overview.daily.map(x=>`<div class="report-bar"><span>${esc(x._id.slice(5).split("-").reverse().join("/"))}</span><progress max="${max}" value="${Math.max(0,x.total)}"></progress><b>${money(x.total)}</b></div>`).join("")}</div>`:'<p class="empty">Ainda não existem pedidos simulados nos últimos 30 dias.</p>';
+  return head("Relatórios","Estoque e movimentações da demonstração. Nenhum valor representa faturamento real.")+`<div class="kpis">${[["Produtos",inv.total],["Unidades em estoque",inv.units],["Estoque baixo (1–5)",inv.low],["Sem estoque",inv.empty]].map(([n,v])=>`<div class="kpi"><small>${n}</small><strong>${Number(v).toLocaleString("pt-BR")}</strong></div>`).join("")}</div><div class="admin-grid"><div class="admin-card"><div class="admin-card-head"><h2>Pedidos simulados · últimos 30 dias</h2></div><div class="admin-card-body">${chart}</div></div><div class="admin-card"><div class="admin-card-head"><h2>Estoque por categoria</h2></div>${table(["Categoria","Produtos","Unidades"],overview.categories.map(x=>`<tr><td>${esc(catName(x._id))}</td><td>${x.count}</td><td>${x.units}</td></tr>`))}</div><div class="admin-card"><div class="admin-card-head"><h2>Pedidos por status</h2></div>${table(["Status","Quantidade","Total simulado"],overview.orders.map(x=>`<tr><td>${esc(x._id)}</td><td>${x.count}</td><td>${money(x.total)}</td></tr>`))}</div><div class="admin-card"><div class="admin-card-head"><h2>Inscrições por status</h2></div>${table(["Status","Quantidade","Total simulado"],overview.enrollments.map(x=>`<tr><td>${esc(x._id)}</td><td>${x.count}</td><td>${money(x.total)}</td></tr>`))}</div></div>`;
+}
+async function renderAudit(){
+  $("adminView").innerHTML=head("Histórico administrativo","Registro das alterações de produtos, categorias, oficinas e status.")+'<div class="admin-card" id="auditArea" aria-live="polite">Carregando…</div>';
+  const area=$("auditArea");
+  try{const data=await api("admin/audit?page="+tablePage);if(activeTab!=="audit"||!area.isConnected)return;tablePage=data.page;const actions={create:"Cadastro",edit:"Edição",delete:"Exclusão",status:"Alteração de status"};area.innerHTML=table(["Data e hora","Responsável","Seção","Ação","Referência"],data.rows.map(x=>`<tr><td>${esc(new Date(x.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))}</td><td>${esc(x.actor)}</td><td>${esc(labels[x.kind]||x.kind)}</td><td>${esc(actions[x.action]||x.action)}</td><td>${esc(x.ref??"—")}</td></tr>`))+pager(data.page,data.pages,data.total);}catch(e){area.textContent=e.message;}
+}
+function integrations(){
+  return head("Integrações","Acompanhe os ambientes separados de homologação e produção.")+`<div class="admin-grid"><div class="admin-card integration-card"><h2>Nuvemshop · loja oficial</h2><p>Catálogo oficial em conferência. Não publica produtos nem envia pedidos.</p><a class="btn secondary" href="/api/integrations/nuvemshop/official/setup">Abrir integração oficial</a></div><div class="admin-card integration-card"><h2>Nuvemshop · testes</h2><p>Ambiente isolado para validar a sincronização e pedidos de homologação.</p><a class="btn secondary" href="/api/integrations/nuvemshop/setup">Abrir ambiente de testes</a></div><div class="admin-card integration-card"><h2>Velo</h2><p>Aguardando ativação e teste com a equipe responsável.</p></div><div class="admin-card integration-card"><h2>Pagamentos e entregas</h2><p>Operações simuladas. Ativação depende dos provedores e da validação comercial.</p></div></div>`;
+}
 function renderAdmin() {
   document
     .querySelectorAll("#adminNav button")
     .forEach((b) =>
       b.classList.toggle("selected", b.dataset.tab === activeTab),
     );
+  if (activeTab === "items") { renderInventory(); return; }
+  if (activeTab === "reports") { $("adminView").innerHTML=reports(); return; }
+  if (activeTab === "audit") { renderAudit(); return; }
+  if (activeTab === "integrations") { $("adminView").innerHTML=integrations(); return; }
   if (activeTab === "customers") {
     $("adminView").innerHTML = head("Clientes", "Consulte os clientes cadastrados na loja.") + `<div class="admin-card"><form id="customerSearch" class="admin-toolbar"><input name="q" maxlength="100" placeholder="Nome ou e-mail" value="${esc(search)}"><button class="btn secondary">Buscar</button></form><div id="customerArea" aria-live="polite"></div></div>`;
     $("customerSearch").onsubmit = e => { e.preventDefault(); search = new FormData(e.target).get("q"); tablePage=1; loadCustomers(); };
@@ -226,10 +267,10 @@ function selectField(label, name, list, value) {
 function imageField(x) {
   return `<label>Imagem do cadastro</label><div class="form-img"><img id="imagePreview" src="${asset(x.img)}" alt="Prévia"><select id="imageChoice" aria-label="Imagem ilustrativa"><option value="keep">Manter imagem atual</option>${pictures.map((p) => `<option value="${p}">${p}</option>`).join("")}</select></div><label>Ou enviar imagem do computador<input id="uploadImage" type="file" accept="image/png,image/jpeg,image/webp"></label><span class="preview-hint">Fotos são reduzidas para uso nesta demonstração local.</span>`;
 }
-function editor(t, id) {
+async function editor(t, id) {
   if (t === "items" && !db.cats.length)
     return toast("Cadastre uma categoria antes de criar produtos.");
-  const original = db[t].find((x) => x.id === id),
+  const original = t==="items" && id ? await api("admin/item/"+id) : db[t].find((x) => x.id === id),
     x = original || {
       n: "",
       desc: "",
@@ -355,7 +396,8 @@ function editor(t, id) {
           "A capacidade não pode ser menor que as inscrições existentes.",
         );
     }
-    await mutate({
+    const submit=$("saveEdit"); if(submit.disabled)return; submit.disabled=true;
+    try { await mutate({
       kind: t,
       action: original ? "edit" : "create",
       ref: original?.id,
@@ -363,7 +405,7 @@ function editor(t, id) {
     });
     $("adminModal").close();
     nav(t);
-    toast(original ? "Alterações salvas" : "Cadastro criado na loja");
+    toast(original ? "Alterações salvas" : "Cadastro criado na loja"); } catch(e){toast(e.message);} finally{submit.disabled=false;}
   };
 }
 function deleteRecord(t, id) {
@@ -378,10 +420,11 @@ function deleteRecord(t, id) {
     `<p>Deseja excluir <b>${esc(x.n)}</b> da demonstração? Esta ação remove o cadastro da vitrine.</p><div class="form-footer"><button class="btn secondary" data-close-admin>Cancelar</button><button class="btn danger-action" id="confirmDelete">Excluir cadastro</button></div>`,
   );
   $("confirmDelete").onclick = async () => {
-    await mutate({ kind: t, action: "delete", ref: id });
+    const btn=$("confirmDelete"); if(btn.disabled)return; btn.disabled=true;
+    try { await mutate({ kind: t, action: "delete", ref: id });
     $("adminModal").close();
     renderAdmin();
-    toast("Cadastro excluído");
+    toast("Cadastro excluído"); } catch(e){toast(e.message);} finally{btn.disabled=false;}
   };
 }
 function record(t, id) {
@@ -411,10 +454,11 @@ function record(t, id) {
     e.preventDefault();
     if (canceled) return;
     let status = new FormData(e.target).get("status");
-    await mutate({ kind: t, action: "status", ref: id, status });
+    const btn=e.target.querySelector("button.btn.primary"); if(btn.disabled)return;btn.disabled=true;
+    try {await mutate({ kind: t, action: "status", ref: id, status });
     $("adminModal").close();
     renderAdmin();
-    toast("Status atualizado");
+    toast("Status atualizado");}catch(e){toast(e.message);}finally{btn.disabled=false;}
   };
 }
 document.addEventListener("click", (e) => {
@@ -439,8 +483,9 @@ window.addEventListener("hashchange", () => {
 async function mutate(payload) {
   await api("admin", { ...payload, version: db.version });
   await loadStore(true);
+  overview=await api("admin/overview");
 }
-refresh();
+refresh().catch(e=>toast(e.message));
 $("logout").onclick = async () => {
   await api("logout", {});
   location.replace("/");
