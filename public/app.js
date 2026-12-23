@@ -69,7 +69,7 @@ function setCat(c) {
   query = "";
   $("search").value = "";
   render();
-  $("produtos").scrollIntoView({ behavior: "smooth" });
+  showView("produtos");
 }
 function render() {
   syncCart();
@@ -79,24 +79,26 @@ function render() {
     db.cats
       .map((c) => `<a href="#produtos" data-cat="${c.id}">${esc(c.n)}</a>`)
       .join("") +
-    '<a class="nav-course" href="#oficinas">Cursos e oficinas</a>';
+    '<a class="nav-course" href="#oficinas">Cursos e oficinas</a><a href="#pedidos">Meus pedidos</a>';
+  const shownView = document.body.dataset.view || "inicio";
+  document.querySelectorAll("#storeNav a").forEach(a=>{ if(a.hash==="#"+shownView && (!a.hasAttribute("data-cat") || Number(a.dataset.cat)===cat)) a.setAttribute("aria-current","page"); });
   $("categories").innerHTML = db.cats
     .map(
       (c) =>
-        `<button class="category" data-cat="${c.id}"><img src="${asset(c.img)}" alt=""><strong>${esc(c.n)}</strong><small>${esc(c.desc)}</small></button>`,
+        `<button class="category" data-cat="${c.id}"><img src="${asset(c.img)}" alt=""><strong>${esc(c.n)} <span aria-hidden="true">↗</span></strong></button>`,
     )
     .join("");
   $("filters").innerHTML = [{ id: 0, n: "Todos" }, ...db.cats]
     .map(
       (c) =>
-        `<button class="chip ${c.id === cat ? "active" : ""}" data-cat="${c.id}">${esc(c.n)}</button>`,
+        `<button class="chip ${c.id === cat ? "active" : ""}" data-cat="${c.id}" aria-pressed="${c.id === cat}">${esc(c.n)}</button>`,
     )
     .join("");
   $("productsTitle").textContent = query
     ? "Resultados para “" + query + "”"
     : cat
       ? catName(cat)
-      : "Escolhas para o seu dia a dia";
+      : "Todos os produtos";
   let filtered = db.items.filter(
     (i) =>
       i.active &&
@@ -108,6 +110,7 @@ function render() {
   );
   if (sort !== "default")
     filtered.sort((a, b) => (sort === "asc" ? a.p - b.p : b.p - a.p));
+  $("catalogCount").textContent = filtered.length + (filtered.length === 1 ? " produto encontrado" : " produtos encontrados");
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   page = Math.min(page, pages);
   $("products").innerHTML =
@@ -160,7 +163,7 @@ function openCart() {
   document.body.classList.add("drawer-open");
   $("cartBtn").setAttribute("aria-expanded","true");
   $("floatingCart").setAttribute("aria-expanded","true");
-  for (const el of document.querySelectorAll("header,main,footer,.announcement,#floatingCart")) el.inert = true;
+  for (const el of document.querySelectorAll("header,main,footer,.announcement,#floatingCart,.mobile-nav")) el.inert = true;
   if (motionAllowed()) $("drawer").animate([{transform:"translateX(100%)"},{transform:"translateX(0)"}],{duration:260,easing:"cubic-bezier(.2,.8,.2,1)"});
   $("drawer").querySelector(".close").focus();
 }
@@ -171,7 +174,7 @@ function closeCart() {
   document.body.classList.remove("drawer-open");
   $("cartBtn").setAttribute("aria-expanded","false");
   $("floatingCart").setAttribute("aria-expanded","false");
-  for (const el of document.querySelectorAll("header,main,footer,.announcement,#floatingCart")) el.inert = false;
+  for (const el of document.querySelectorAll("header,main,footer,.announcement,#floatingCart,.mobile-nav")) el.inert = false;
   const target = drawerReturnFocus?.isConnected && !drawerReturnFocus.hidden ? drawerReturnFocus : $("cartBtn");
   target.focus({preventScroll:true});
   drawerReturnFocus = null;
@@ -330,6 +333,7 @@ document.addEventListener("click", async (e) => {
     e.preventDefault();
     setCat(t.dataset.cat);
   }
+  if (t.tagName === "A" && t.hash && t.pathname === location.pathname && ["#inicio","#produtos","#oficinas","#conta","#pedidos","#inscricoes","#seguranca"].includes(t.hash) && !t.hasAttribute("data-cat")) { e.preventDefault(); showView(t.hash.slice(1)); }
   if (t.dataset.add && add(Number(t.dataset.add))) {
     t.classList.add("added-product");
     t.textContent = "Adicionado ✓";
@@ -382,19 +386,51 @@ $("cartBtn").onclick = openCart;
 $("floatingCart").onclick = openCart;
 $("overlay").onclick = closeCart;
 $("allBtn").onclick = () => setCat(0);
+let activeAccountTab = "conta";
+const accountTabs = ["conta", "pedidos", "inscricoes", "seguranca"];
+function showView(view, push = true) {
+  if (!["inicio","produtos","oficinas",...accountTabs].includes(view)) view = "inicio";
+  if (push && location.hash !== "#" + view) history.pushState(null, "", "#" + view);
+  const account = accountTabs.includes(view);
+  document.body.dataset.view = account ? "conta" : view;
+  $("inicio").hidden = view !== "inicio";
+  $("departamentos").hidden = view !== "inicio";
+  $("produtos").hidden = !["inicio","produtos"].includes(view);
+  $("oficinas").hidden = !["inicio","oficinas"].includes(view);
+  $("conta").hidden = !account;
+  $("atendimento").hidden = account;
+  document.querySelectorAll("#storeNav a,.mobile-nav a").forEach(a=>{
+    const current = a.hash === "#" + view && (!a.hasAttribute("data-cat") || Number(a.dataset.cat) === cat);
+    if(current) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current");
+  });
+  if (account) { activeAccountTab = view; accountView(); }
+  window.scrollTo({top:0,behavior:"instant"});
+}
+window.addEventListener("hashchange",()=>showView(location.hash.slice(1)||"inicio",false));
+window.addEventListener("popstate",()=>showView(location.hash.slice(1)||"inicio",false));
 async function accountView() {
-  if (!db.user) return login();
-  await loadStore();
-  if (!db.user) return login();
-  const historyRows = (rows, isOrder) => rows.map(o => `<details class="notice"><summary>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)} · ${money(o.total)} · ${esc(o.status)}</summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}<p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || "<p>Nenhum registro.</p>";
-  openModal("Minha conta", `<p>${esc(db.user.name)} · ${esc(db.user.email)}</p><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details><div class="account-actions"><button data-logout class="btn secondary">Sair da conta</button><button id="editProfile" class="btn secondary">Editar nome</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><h3>Meus pedidos e atualizações</h3>${historyRows(db.orders,true)}<h3>Minhas inscrições</h3>${historyRows(db.enrollments,false)}<button class="text-btn" id="refreshAccount">Atualizar histórico</button>`);
+  const panel = $("accountPanel");
+  const selected = activeAccountTab;
+  if (!db.user) {
+    panel.innerHTML = '<div class="account-welcome"><div><h1>Minha conta</h1><p>Entre para acompanhar seus pedidos, suas inscrições e salvar seu carrinho.</p></div><button class="btn primary" id="accountLogin">Entrar ou criar conta</button></div>';
+    $("accountLogin").onclick = ()=>login();
+    return;
+  }
+  try { await loadStore(); } catch(e) { toast(e.message); return; }
+  if (selected !== activeAccountTab || $("conta").hidden) return;
+  if (!db.user) { return accountView(); }
+  const historyRows = (rows, isOrder) => rows.map(o => `<details class="history-card"><summary><span><strong>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)}</strong><small>${formatDate(o.created)}</small></span><span><strong>${money(o.total)}</strong><small class="history-status">${esc(o.status)}</small></span></summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}<p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || '<div class="account-empty"><h3>Nenhum registro por enquanto</h3><p>Seus registros aparecerão aqui.</p><a href="'+(isOrder?'#produtos':'#oficinas')+'" class="btn secondary">'+(isOrder?'Explorar produtos':'Conhecer oficinas')+'</a></div>';
+  const tabs = [["conta","Visão geral"],["pedidos","Meus pedidos"],["inscricoes","Minhas inscrições"],["seguranca","Dados e segurança"]];
+  const security = `<h2>Dados e segurança</h2><div class="account-data"><b>Nome completo</b><span>${esc(db.user.name)}</span><b>E-mail</b><span>${esc(db.user.email)}</span></div><div class="account-actions"><button id="editProfile" class="btn secondary">Editar nome</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details>`;
+  const content = selected === "pedidos" ? '<h2>Meus pedidos</h2>'+historyRows(db.orders,true) : selected === "inscricoes" ? '<h2>Minhas inscrições</h2>'+historyRows(db.enrollments,false) : selected === "seguranca" ? security : `<h2>Olá, ${esc(db.user.name.split(" ")[0])}!</h2><div class="account-stats"><a href="#pedidos"><strong>${db.orders.length}</strong><span>Meus pedidos →</span></a><a href="#inscricoes"><strong>${db.enrollments.length}</strong><span>Minhas inscrições →</span></a><a href="#seguranca"><strong>Perfil</strong><span>Dados e segurança →</span></a></div><h3>Pedidos recentes</h3>${historyRows(db.orders.slice(0,3),true)}`;
+  panel.innerHTML = `<h1>Minha conta</h1><div class="account-layout"><aside class="account-sidebar"><div class="account-identity"><span class="account-avatar">${esc(db.user.name.slice(0,1).toUpperCase())}</span><div><strong>${esc(db.user.name)}</strong><small>${esc(db.user.email)}</small></div></div><div class="account-tabs">${tabs.map(([id,label])=>`<a href="#${id}" ${id===selected?'aria-current="page"':''}>${label}<span>›</span></a>`).join("")}</div>${db.user.role==="admin"?'<a class="btn secondary" href="admin.html">Painel administrativo</a>':""}<button data-logout class="text-btn logout-btn">Sair da conta</button></aside><div class="account-content">${content}<button class="text-btn" id="refreshAccount">Atualizar informações</button></div></div>`;
   $("refreshAccount").onclick = accountView;
-  $("editProfile").onclick = () => {
+  if ($("editProfile")) $("editProfile").onclick = () => {
     openModal("Editar nome", `<form id="profileForm" class="form-grid"><label>Nome completo<input name="name" required maxlength="100" value="${esc(db.user.name)}"></label><button class="btn primary">Salvar</button></form>`);
     $("profileForm").onsubmit = async e => {
       e.preventDefault();
       const btn = e.target.querySelector("button"); btn.disabled = true;
-      try { await api("account", Object.fromEntries(new FormData(e.target)), "PATCH"); await accountView(); toast("Nome atualizado"); }
+      try { await api("account", Object.fromEntries(new FormData(e.target)), "PATCH"); $("modal").close(); await accountView(); toast("Nome atualizado"); }
       catch(err) { toast(err.message); } finally { btn.disabled = false; }
     };
   };
@@ -410,14 +446,14 @@ async function accountView() {
     };
   };
 }
-$("accountBtn").onclick = accountView;
+$("accountBtn").onclick = () => showView("conta");
 $("searchForm").onsubmit = (e) => {
   e.preventDefault();
   page = 1;
   query = $("search").value.trim();
   cat = 0;
   render();
-  $("produtos").scrollIntoView({ behavior: "smooth" });
+  showView("produtos");
 };
 $("sort").onchange = (e) => {
   page = 1;
@@ -458,7 +494,7 @@ function persist() {
 async function googleStart(input, button, errorEl) {
   button.disabled = true;
   try {
-    if (input.mode === "login") { writeGuestCart(cart); try { sessionStorage.setItem("marilia.course", new URLSearchParams(location.search).get("oficina") || ""); } catch {} }
+    if (input.mode === "login") { writeGuestCart(cart); try { sessionStorage.setItem("marilia.course", new URLSearchParams(location.search).get("oficina") || ""); sessionStorage.setItem("marilia.returnView", location.hash.slice(1)); } catch {} }
     const result = await api("auth/google/start", input);
     const url = new URL(result.url);
     if (url.origin !== "https://accounts.google.com") throw Error("Endereço de login inválido");
@@ -509,7 +545,7 @@ function login(create = false, message = "") {
       await api(create ? "register" : "login", Object.fromEntries(new FormData(e.target)));
       await start(true);
       $("modal").close();
-      if (!openLinkedCourse()) { if (qtyCount()) openCart(); else toast("Você entrou na loja"); }
+      if (!openLinkedCourse()) { if (!$("conta").hidden) { await accountView(); toast("Você entrou na loja"); } else if (qtyCount()) openCart(); else toast("Você entrou na loja"); }
     } catch (error) {
       $("authError").textContent = error.message;
       $("authError").hidden = false;
@@ -527,9 +563,7 @@ async function start(merge = false) {
   document
     .querySelectorAll('a[href="admin.html"]')
     .forEach((a) => (a.hidden = db.user?.role !== "admin"));
-  $("accountBtn").querySelector("small").textContent = db.user
-    ? "Minha conta"
-    : "Entrar";
+  $("accountGreeting").textContent = db.user ? "Olá, " + db.user.name.split(" ")[0] : "Entrar ou cadastrar";
   render();
   if (!merge && location.search.includes("entrar") && !db.user) login();
 }
@@ -541,19 +575,22 @@ function openLinkedCourse() {
   if (!db.courses.some(c=>c.id===Number(selected) && c.active)) { toast("Oficina indisponível"); return false; }
   url.searchParams.set("oficina", selected);
   url.hash = "oficinas"; history.replaceState(null,"",url);
-  $("oficinas").scrollIntoView();
+  showView("oficinas");
   register(Number(selected)); return true;
 }
 const googleResult = new URLSearchParams(location.search).get("google");
 if (googleResult) history.replaceState(null, "", location.pathname + location.hash);
 start(googleResult === "success").then(() => {
+  let initialView = location.hash.slice(1)||"inicio";
+  if (googleResult === "success") { try { const previous = sessionStorage.getItem("marilia.returnView"); if (accountTabs.includes(previous)) initialView=previous; sessionStorage.removeItem("marilia.returnView"); } catch {} }
+  showView(initialView, initialView !== (location.hash.slice(1)||"inicio"));
   const messages = {
     invalid: "Não foi possível validar o acesso com Google. Tente novamente.",
     cancelled: "A entrada com Google foi cancelada.",
     conflict: "Já existe uma conta ou vínculo diferente para esse e-mail. Entre com sua senha e vincule em Minha conta.",
     restricted: "Para acesso administrativo, entre com e-mail e senha.",
   };
-  if (googleResult === "success" && db.user) { toast("Bem-vindo à loja!"); if(!openLinkedCourse() && qtyCount())openCart(); }
+  if (googleResult === "success" && db.user) { toast("Bem-vindo à loja!"); if(!openLinkedCourse() && qtyCount() && $("conta").hidden)openCart(); }
   else if (googleResult === "linked") toast("Conta Google vinculada com sucesso");
   else if (messages[googleResult]) { if(db.user) toast(messages[googleResult]); else login(false,messages[googleResult]); }
   else if (!googleResult && new URLSearchParams(location.search).has("oficina")) openLinkedCourse();
