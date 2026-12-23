@@ -71,7 +71,21 @@ function setCat(c) {
   render();
   showView("produtos");
 }
-function render() {
+let catalogGeneration=0, catalogReady=false;
+async function render() {
+  if (cat && !db.cats.some(c=>c.id===cat)) cat=0;
+  const generation=++catalogGeneration;
+  const ids=Object.keys(cart).filter(k=>Number(cart[k])>0).slice(0,100);
+  const params=new URLSearchParams({page,category:cat,q:query.slice(0,100),sort});
+  let result, selected;
+  try { [result,selected]=await Promise.all([api("catalog?"+params),ids.length?api("catalog/items?"+new URLSearchParams({ids:ids.join(",")})):Promise.resolve({rows:[]})]); } catch(e) { if(generation===catalogGeneration) {toast(e.message); if(!catalogReady) $("products").textContent="Não foi possível carregar os produtos. Atualize a página para tentar novamente.";} return; }
+  if(generation!==catalogGeneration) return;
+  const rows=result.rows;
+  db.items=[...new Map([...db.items.filter(i=>cart[i.id]>0),...selected.rows,...rows].map(i=>[i.id,i])).values()];
+  // Remove unavailable cart references only after the authoritative lookup.
+  const known=new Set([...selected.rows,...rows].map(i=>i.id));
+  for(const k of ids) if(!known.has(Number(k))) {delete cart[k];db.items=db.items.filter(i=>i.id!==Number(k));}
+  catalogReady=true;
   syncCart();
   if (cat && !db.cats.some((c) => c.id === cat)) cat = 0;
   $("storeNav").innerHTML =
@@ -99,29 +113,18 @@ function render() {
     : cat
       ? catName(cat)
       : "Todos os produtos";
-  let filtered = db.items.filter(
-    (i) =>
-      i.active &&
-      (!cat || i.cid === cat) &&
-      (!query ||
-        (i.n + " " + catName(i.cid) + " " + i.desc + " " + (i.sku || ""))
-          .toLowerCase()
-          .includes(query.toLowerCase())),
-  );
-  if (sort !== "default")
-    filtered.sort((a, b) => (sort === "asc" ? a.p - b.p : b.p - a.p));
-  $("catalogCount").textContent = filtered.length + (filtered.length === 1 ? " produto encontrado" : " produtos encontrados");
-  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  page = Math.min(page, pages);
+  const pages=result.pages;
+  page=result.page;
+  $("catalogCount").textContent = result.total + (result.total === 1 ? " produto encontrado" : " produtos encontrados");
   $("products").innerHTML =
-    filtered.slice((page-1)*pageSize, page*pageSize)
+    rows
       .map(
         (i) =>
           `<article class="product"><button class="product-image" data-detail="${i.id}" aria-label="Ver detalhes de ${esc(i.n)}"><img loading="lazy" decoding="async" src="${asset(i.img)}" alt="${esc(i.n)}">${i.stock === 0 ? '<span class="stock-badge">Esgotado</span>' : ""}</button><div class="product-body"><small>${esc(catName(i.cid))}</small><h3><button class="name-btn" data-detail="${i.id}">${esc(i.n)}</button></h3><span class="price">${money(i.p)}</span><small class="stock-line">${i.stock > 0 ? "Disponível em estoque" : "Indisponível no momento"}</small><button class="btn primary" data-add="${i.id}" ${i.stock ? "" : "disabled"}>Adicionar ao carrinho</button></div></article>`,
       )
       .join("") ||
     '<p class="empty">Nenhum produto encontrado. Tente outra busca.</p>';
-  $("catalogPager").innerHTML = filtered.length ? `<span>${filtered.length} produtos · Página ${page} de ${pages}</span><button class="btn secondary" data-page="${page-1}" ${page===1?"disabled":""}>Anterior</button><button class="btn secondary" data-page="${page+1}" ${page===pages?"disabled":""}>Próxima</button>` : "";
+  $("catalogPager").innerHTML = result.total ? `<span>${result.total} produtos · Página ${page} de ${pages}</span><button class="btn secondary" data-page="${page-1}" ${page===1?"disabled":""}>Anterior</button><button class="btn secondary" data-page="${page+1}" ${page===pages?"disabled":""}>Próxima</button>` : "";
   $("workshops").innerHTML =
     db.courses
       .filter((c) => c.active)
@@ -134,6 +137,7 @@ function render() {
   renderCart();
 }
 function renderCart() {
+  if (!catalogReady) return;
   syncCart();
   const list = listCart(),
     count = qtyCount();
@@ -156,6 +160,7 @@ function renderCart() {
 }
 function openCart() {
   if (!$("drawer").hidden) return;
+  if (!catalogReady) return toast("Aguarde o carregamento dos produtos.");
   drawerReturnFocus = document.activeElement;
   renderCart();
   $("overlay").hidden = false;
@@ -185,6 +190,7 @@ function add(id, amount = 1) {
     toast("Produto indisponível");
     return false;
   }
+  if (!cart[id] && Object.values(cart).filter(n=>n>0).length >=100) {toast("Limite de 100 produtos diferentes no carrinho.");return false;}
   let q = (cart[id] || 0) + amount;
   if (q > i.stock) {
     toast("Você atingiu o limite de estoque");
@@ -258,7 +264,7 @@ function checkout() {
     });
     cart = {};
     await loadStore();
-    render();
+    await render();
     openModal(
       "Pedido registrado",
       '<p>Consulte o pedido em Minha conta. O pagamento é simulado.</p><button class="btn primary" data-dismiss>Continuar comprando</button>',
@@ -285,7 +291,7 @@ function register(id) {
       payment: new FormData(e.target).get("payment"),
     });
     await loadStore();
-    render();
+    await render();
     openModal(
       "Inscrição registrada",
       '<p>Consulte a inscrição em Minha conta. Pagamento simulado.</p><button class="btn primary" data-dismiss>Voltar às oficinas</button>',
@@ -421,7 +427,7 @@ async function accountView() {
   if (!db.user) { return accountView(); }
   const historyRows = (rows, isOrder) => rows.map(o => `<details class="history-card"><summary><span><strong>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)}</strong><small>${formatDate(o.created)}</small></span><span><strong>${money(o.total)}</strong><small class="history-status">${esc(o.status)}</small></span></summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}<p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || '<div class="account-empty"><h3>Nenhum registro por enquanto</h3><p>Seus registros aparecerão aqui.</p><a href="'+(isOrder?'#produtos':'#oficinas')+'" class="btn secondary">'+(isOrder?'Explorar produtos':'Conhecer oficinas')+'</a></div>';
   const tabs = [["conta","Visão geral"],["pedidos","Meus pedidos"],["inscricoes","Minhas inscrições"],["seguranca","Dados e segurança"]];
-  const security = `<h2>Dados e segurança</h2><div class="account-data"><b>Nome completo</b><span>${esc(db.user.name)}</span><b>E-mail</b><span>${esc(db.user.email)}</span></div><div class="account-actions"><button id="editProfile" class="btn secondary">Editar nome</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details>`;
+  const security = `<h2>Dados e segurança</h2><div class="account-data"><b>Nome completo</b><span>${esc(db.user.name)}</span><b>E-mail</b><span>${esc(db.user.email)}</span></div><div class="account-actions"><button id="editProfile" class="btn secondary">Editar nome</button><button id="revokeSessions" class="btn secondary">Encerrar outras sessões</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details>`;
   const content = selected === "pedidos" ? '<h2>Meus pedidos</h2>'+historyRows(db.orders,true) : selected === "inscricoes" ? '<h2>Minhas inscrições</h2>'+historyRows(db.enrollments,false) : selected === "seguranca" ? security : `<h2>Olá, ${esc(db.user.name.split(" ")[0])}!</h2><div class="account-stats"><a href="#pedidos"><strong>${db.orders.length}</strong><span>Meus pedidos →</span></a><a href="#inscricoes"><strong>${db.enrollments.length}</strong><span>Minhas inscrições →</span></a><a href="#seguranca"><strong>Perfil</strong><span>Dados e segurança →</span></a></div><h3>Pedidos recentes</h3>${historyRows(db.orders.slice(0,3),true)}`;
   panel.innerHTML = `<h1>Minha conta</h1><div class="account-layout"><aside class="account-sidebar"><div class="account-identity"><span class="account-avatar">${esc(db.user.name.slice(0,1).toUpperCase())}</span><div><strong>${esc(db.user.name)}</strong><small>${esc(db.user.email)}</small></div></div><div class="account-tabs">${tabs.map(([id,label])=>`<a href="#${id}" ${id===selected?'aria-current="page"':''}>${label}<span>›</span></a>`).join("")}</div>${db.user.role==="admin"?'<a class="btn secondary" href="admin.html">Painel administrativo</a>':""}<button data-logout class="text-btn logout-btn">Sair da conta</button></aside><div class="account-content">${content}<button class="text-btn" id="refreshAccount">Atualizar informações</button></div></div>`;
   $("refreshAccount").onclick = accountView;
@@ -433,6 +439,10 @@ async function accountView() {
       try { await api("account", Object.fromEntries(new FormData(e.target)), "PATCH"); $("modal").close(); await accountView(); toast("Nome atualizado"); }
       catch(err) { toast(err.message); } finally { btn.disabled = false; }
     };
+  };
+  if ($("revokeSessions")) $("revokeSessions").onclick=()=>{
+    openModal("Encerrar outras sessões",'<p>Outros dispositivos serão desconectados. Este dispositivo permanecerá conectado.</p><button class="btn primary" id="confirmRevoke">Encerrar sessões</button>');
+    $("confirmRevoke").onclick=async()=>{const b=$("confirmRevoke");b.disabled=true;try{const r=await api("account/sessions/revoke",{});$("modal").close();toast(r.revoked+" sessões encerradas");}catch(e){toast(e.message);}finally{b.disabled=false;}};
   };
   if ($("changePassword")) $("changePassword").onclick = () => {
     openModal("Alterar senha", '<form class="form-grid" id="passwordForm"><p>Ao alterar sua senha, todas as sessões serão encerradas.</p><label>Senha atual<input name="current" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label><label>Nova senha<input name="next" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><label>Confirme a nova senha<input name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><button class="btn primary">Alterar senha e sair</button></form>');
@@ -450,7 +460,7 @@ $("accountBtn").onclick = () => showView("conta");
 $("searchForm").onsubmit = (e) => {
   e.preventDefault();
   page = 1;
-  query = $("search").value.trim();
+  query = $("search").value.trim().slice(0,100);
   cat = 0;
   render();
   showView("produtos");
@@ -555,16 +565,18 @@ function login(create = false, message = "") {
   };
 }
 async function start(merge = false) {
+  catalogReady=false;
   await loadStore();
   const guest = cart;
   cart = db.user ? Object.fromEntries((db.user.cart || []).map((l) => [l.id, l.qty])) : guest;
   if (merge && db.user)
     for (const [k, v] of Object.entries(guest)) cart[k] = (cart[k] || 0) + v;
+  cart=Object.fromEntries(Object.entries(cart).slice(0,100));
   document
     .querySelectorAll('a[href="admin.html"]')
     .forEach((a) => (a.hidden = db.user?.role !== "admin"));
   $("accountGreeting").textContent = db.user ? "Olá, " + db.user.name.split(" ")[0] : "Entrar ou cadastrar";
-  render();
+  await render();
   if (!merge && location.search.includes("entrar") && !db.user) login();
 }
 function openLinkedCourse() {
