@@ -1549,3 +1549,6 @@ footer {
 .auth-error[hidden] { display:none; }
 .account-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:12px 0 24px; }
 .account-link-status { color:#327846; font-size:13px; font-weight:600; }
+
+
+.catalog-pager{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;margin:24px 0}.catalog-pager span{color:#5d6370;font-size:.9rem}.notice summary{cursor:pointer;font-weight:600}.notice details p{margin-top:8px}
