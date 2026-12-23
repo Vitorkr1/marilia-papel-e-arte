@@ -14,6 +14,43 @@ let cart = readGuestCart(),
   query = "",
   sort = "default", page = 1;
 const pageSize = 24;
+let cartFeedbackTimer, drawerReturnFocus;
+const motionAllowed = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function updateFloatingCart(count) {
+  const floating = $("floatingCart");
+  const wasHidden = floating.hidden;
+  floating.hidden = count === 0;
+  $("floatingCount").textContent = count;
+  $("floatingSubtotal").textContent = money(cartTotal());
+  floating.setAttribute("aria-label", "Abrir carrinho: " + count + (count === 1 ? " item, " : " itens, ") + money(cartTotal()));
+  document.body.classList.toggle("has-floating-cart", count > 0);
+  if (wasHidden && count && motionAllowed()) {
+    floating.animate([{opacity:0,transform:"translateY(14px) scale(.96)"},{opacity:1,transform:"translateY(0) scale(1)"}],{duration:230,easing:"ease-out"});
+  }
+  if (!count) {
+    clearTimeout(cartFeedbackTimer);
+    $("floatingLabel").textContent = "Meu carrinho";
+    floating.classList.remove("just-added");
+  }
+}
+function cartFeedback(item, amount) {
+  $("cartAnnouncement").textContent = amount + " × " + item.n + " adicionado. " + qtyCount() + " itens no carrinho.";
+  if (!$("drawer").hidden) return;
+  const floating = $("floatingCart");
+  $("floatingLabel").textContent = "Adicionado!";
+  floating.classList.add("just-added");
+  if (motionAllowed()) {
+    floating.getAnimations().forEach(a=>a.cancel());
+    floating.animate([{transform:"scale(1)"},{transform:"scale(1.055)"},{transform:"scale(1)"}],{duration:360,easing:"ease-out"});
+    $("floatingCount").animate([{transform:"scale(.72)"},{transform:"scale(1.3)"},{transform:"scale(1)"}],{duration:320,easing:"ease-out"});
+  }
+  clearTimeout(cartFeedbackTimer);
+  cartFeedbackTimer = setTimeout(()=> {
+    $("floatingLabel").textContent = "Meu carrinho";
+    floating.classList.remove("just-added");
+  },1800);
+}
 const listCart = () =>
   db.items.filter((i) => i.active && i.stock > 0 && cart[i.id] > 0);
 function syncCart() {
@@ -98,32 +135,46 @@ function renderCart() {
   const list = listCart(),
     count = qtyCount();
   $("cartCount").textContent = count;
+  updateFloatingCart(count);
   $("drawerSubtitle").textContent =
     count === 1 ? "1 item na sua sacola" : count + " itens na sua sacola";
   $("cartBody").innerHTML = list.length
-    ? `<p class="cart-intro">Revise seus itens antes de finalizar.</p>` +
+    ? `<p class="cart-intro">Revise os produtos e as quantidades.</p>` +
       list
         .map(
           (i) =>
             `<div class="cart-row"><img src="${asset(i.img)}" alt=""><div><small>${esc(catName(i.cid))}</small><b>${esc(i.n)}</b><small>${money(i.p)} por unidade</small><div class="qty"><button data-change="${i.id}" data-delta="-1" aria-label="Diminuir quantidade">−</button><span>${cart[i.id]}</span><button data-change="${i.id}" data-delta="1" aria-label="Aumentar quantidade" ${cart[i.id] >= i.stock ? "disabled" : ""}>+</button></div></div><div class="cart-price"><strong>${money(i.p * cart[i.id])}</strong><button class="remove-btn" data-remove="${i.id}">Remover</button></div></div>`,
         )
         .join("")
-    : '<div class="cart-empty"><div class="empty-bag">♡</div><h3>Sua sacola está vazia</h3><p>Que tal descobrir algo novo na nossa loja?</p><button class="btn secondary" data-close>Continuar comprando</button></div>';
+    : '<div class="cart-empty"><div class="empty-bag" aria-hidden="true"><span class="outline-icon bag-icon"></span></div><h3>Sua sacola está vazia</h3><p>Que tal descobrir algo novo na nossa loja?</p><button class="btn secondary" data-close>Continuar comprando</button></div>';
   $("cartBottom").innerHTML = list.length
-    ? `<div class="summary-line"><span>Subtotal</span><span>${money(cartTotal())}</span></div><div class="summary-line"><span>Entrega</span><span>A combinar</span></div><div class="total"><span>Total dos produtos</span><span>${money(cartTotal())}</span></div><button class="btn primary" id="checkout">Finalizar compra</button><button class="btn whatsapp-btn" id="whatsapp">Pedido pelo WhatsApp</button><button class="text-btn continue" data-close>Continuar comprando</button><small class="cart-safe">Ambiente de demonstração · sem cobranças reais</small>`
+    ? `<div class="summary-line"><span>Subtotal</span><span>${money(cartTotal())}</span></div><div class="summary-line"><span>Entrega</span><span>Calculada futuramente</span></div><div class="total"><span>Total dos produtos</span><span>${money(cartTotal())}</span></div><button class="btn primary" id="checkout">Finalizar compra</button><button class="btn whatsapp-btn" id="whatsapp">Pedido pelo WhatsApp</button><button class="text-btn continue" data-close>Continuar comprando</button><small class="cart-safe">Ambiente de demonstração · sem cobranças reais</small>`
     : "";
 }
 function openCart() {
+  if (!$("drawer").hidden) return;
+  drawerReturnFocus = document.activeElement;
   renderCart();
   $("overlay").hidden = false;
   $("drawer").hidden = false;
   document.body.classList.add("drawer-open");
+  $("cartBtn").setAttribute("aria-expanded","true");
+  $("floatingCart").setAttribute("aria-expanded","true");
+  for (const el of document.querySelectorAll("header,main,footer,.announcement,#floatingCart")) el.inert = true;
+  if (motionAllowed()) $("drawer").animate([{transform:"translateX(100%)"},{transform:"translateX(0)"}],{duration:260,easing:"cubic-bezier(.2,.8,.2,1)"});
   $("drawer").querySelector(".close").focus();
 }
 function closeCart() {
+  if ($("drawer").hidden) return;
   $("overlay").hidden = true;
   $("drawer").hidden = true;
   document.body.classList.remove("drawer-open");
+  $("cartBtn").setAttribute("aria-expanded","false");
+  $("floatingCart").setAttribute("aria-expanded","false");
+  for (const el of document.querySelectorAll("header,main,footer,.announcement,#floatingCart")) el.inert = false;
+  const target = drawerReturnFocus?.isConnected && !drawerReturnFocus.hidden ? drawerReturnFocus : $("cartBtn");
+  target.focus({preventScroll:true});
+  drawerReturnFocus = null;
 }
 function add(id, amount = 1) {
   let i = db.items.find((x) => x.id === id && x.active);
@@ -138,7 +189,7 @@ function add(id, amount = 1) {
   }
   cart[id] = q;
   renderCart();
-  toast("Produto adicionado à sacola");
+  cartFeedback(i, amount);
   return true;
 }
 function openModal(title, content) {
@@ -159,7 +210,7 @@ function detail(id) {
       return toast("Informe uma quantidade válida");
     if (add(id, q)) {
       $("modal").close();
-      openCart();
+      $("floatingCart").focus({preventScroll:true});
     }
   };
 }
@@ -279,7 +330,11 @@ document.addEventListener("click", async (e) => {
     e.preventDefault();
     setCat(t.dataset.cat);
   }
-  if (t.dataset.add) add(Number(t.dataset.add));
+  if (t.dataset.add && add(Number(t.dataset.add))) {
+    t.classList.add("added-product");
+    t.textContent = "Adicionado ✓";
+    setTimeout(()=>{if(t.isConnected){t.classList.remove("added-product");t.textContent="Adicionar ao carrinho";}},1100);
+  }
   if (t.dataset.detail) detail(Number(t.dataset.detail));
   if (t.dataset.change) {
     let id = Number(t.dataset.change),
@@ -289,11 +344,14 @@ document.addEventListener("click", async (e) => {
       cart[id] = Math.max(0, (cart[id] || 0) - 1);
       renderCart();
     }
+    const button = $("drawer").querySelector(`[data-change="${id}"][data-delta="${delta}"]`);
+    (button && !button.disabled ? button : $("drawer").querySelector(".close")).focus({preventScroll:true});
   }
   if (t.dataset.remove) {
     delete cart[t.dataset.remove];
     renderCart();
     toast("Item removido");
+    $("drawer").querySelector(".close").focus({preventScroll:true});
   }
   if (t.dataset.page) { page = Number(t.dataset.page); render(); $("produtos").scrollIntoView({behavior:"smooth"}); }
   if (t.dataset.course) {
@@ -321,6 +379,7 @@ document.addEventListener("click", async (e) => {
   if (t.id === "whatsapp") whatsapp();
 });
 $("cartBtn").onclick = openCart;
+$("floatingCart").onclick = openCart;
 $("overlay").onclick = closeCart;
 $("allBtn").onclick = () => setCat(0);
 async function accountView() {
@@ -366,7 +425,14 @@ $("sort").onchange = (e) => {
   render();
 };
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") closeCart();
+  if ($("drawer").hidden) return;
+  if (e.key === "Escape") { e.preventDefault(); closeCart(); }
+  if (e.key === "Tab") {
+    const controls = [...$("drawer").querySelectorAll("button:not(:disabled), a[href], input:not(:disabled)")];
+    const first=controls[0], last=controls.at(-1);
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+  }
 });
 let pending = Promise.resolve(),
   lastCart = "";
@@ -495,4 +561,5 @@ start(googleResult === "success").then(() => {
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
+
 
