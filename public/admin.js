@@ -5,14 +5,15 @@ const labels = {
   courses: "Oficinas",
   orders: "Pedidos",
   enrollments: "Inscrições",
+  customers: "Clientes",
 };
 const singular = { items: "produto", cats: "categoria", courses: "oficina" };
 let activeTab = location.hash.slice(1);
 if (!labels[activeTab]) activeTab = "dashboard";
-let search = "";
+let search = "", tablePage = 1, customerGeneration = 0;
 function nav(t) {
   activeTab = t;
-  search = "";
+  search = ""; tablePage = 1;
   location.hash = t;
   renderAdmin();
 }
@@ -28,7 +29,7 @@ function modal(title, content) {
 const badge = (text, style = "") =>
   `<span class="status-pill ${style}">${esc(text)}</span>`;
 const imgCell = (x, sub) =>
-  `<div class="table-item"><img src="${asset(x.img)}" alt=""><div><strong>${esc(x.n)}</strong><small>${esc(sub || "")}</small></div></div>`;
+  `<div class="table-item"><img loading="lazy" decoding="async" src="${asset(x.img)}" alt=""><div><strong>${esc(x.n)}</strong><small>${esc(sub || "")}</small></div></div>`;
 const editBtns = (t, x) =>
   `<div class="row-actions"><button class="small-action" data-edit="${t}" data-id="${x.id}">Editar</button><button class="small-action danger" data-delete="${t}" data-id="${x.id}">Excluir</button></div>`;
 function head(title, desc, action = "") {
@@ -83,7 +84,7 @@ function dashboard() {
         .join("") || '<p class="empty">Inscrições simuladas aparecem aqui.</p>'
     }</div></div><div class="admin-card"><div class="admin-card-head"><h2>Estoque baixo</h2><button class="text-btn" data-tab="items">Produtos</button></div><div class="admin-card-body">${
       db.items
-        .filter((i) => i.stock <= 5)
+        .filter((i) => i.stock <= 5).slice(0, 10)
         .map(
           (i) =>
             `<div class="recent-row"><b>${esc(i.n)}</b>${badge(i.stock + " un.", "warn")}</div>`,
@@ -100,9 +101,13 @@ function dataTable(t) {
         .toLowerCase()
         .includes(q),
     ),
+    totalMatches = arr.length,
+    pages = Math.max(1, Math.ceil(totalMatches/25)),
     headers = [],
     rows = [],
     desc = "";
+  tablePage = Math.min(tablePage, pages);
+  arr = arr.slice((tablePage-1)*25,tablePage*25);
   if (t === "items") {
     desc = "Cadastre, edite, precifique e controle o estoque dos produtos.";
     headers = ["Produto", "Categoria", "Preço", "Estoque", "Status", "Ações"];
@@ -174,8 +179,21 @@ function dataTable(t) {
         ? `<button class="btn primary" data-new="${t}">+ ${t === "cats" ? "Nova categoria" : t === "courses" ? "Nova oficina" : "Novo produto"}</button>`
         : "",
     ) +
-    `<div class="admin-card"><div class="admin-toolbar"><input id="adminSearch" placeholder="Buscar ${labels[t].toLowerCase()}..." aria-label="Buscar ${labels[t].toLowerCase()}" value="${esc(search)}"><small>${arr.length} de ${collection.length} registros</small></div><div id="tableArea">${table(headers, rows)}</div></div>`
+    `<div class="admin-card"><div class="admin-toolbar"><input id="adminSearch" placeholder="Buscar ${labels[t].toLowerCase()}..." aria-label="Buscar ${labels[t].toLowerCase()}" value="${esc(search)}"><small>${totalMatches} de ${collection.length} registros</small></div><div id="tableArea">${table(headers, rows)}</div><div class="catalog-pager"><span>Página ${tablePage} de ${pages}</span><button class="btn secondary" data-admin-page="${tablePage-1}" ${tablePage===1?"disabled":""}>Anterior</button><button class="btn secondary" data-admin-page="${tablePage+1}" ${tablePage===pages?"disabled":""}>Próxima</button></div></div>`
   );
+}
+async function loadCustomers() {
+  const generation = ++customerGeneration;
+  const area = $("customerArea");
+  if (!area) return;
+  area.textContent = "Carregando clientes...";
+  try {
+    const data = await api("admin/customers?" + new URLSearchParams({page:tablePage,q:search}));
+    if (generation !== customerGeneration || activeTab !== "customers") return;
+    const pages = Math.max(1,Math.ceil(data.total/25));
+    area.innerHTML = table(["Nome","E-mail"],data.rows.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td></tr>`))+
+      `<div class="catalog-pager"><span>${data.total} clientes · Página ${data.page} de ${pages}</span><button class="btn secondary" data-admin-page="${data.page-1}" ${data.page===1?"disabled":""}>Anterior</button><button class="btn secondary" data-admin-page="${data.page+1}" ${data.page>=pages?"disabled":""}>Próxima</button></div>`;
+  } catch(e) { if(generation === customerGeneration) area.textContent = e.message; }
 }
 function renderAdmin() {
   document
@@ -183,11 +201,16 @@ function renderAdmin() {
     .forEach((b) =>
       b.classList.toggle("selected", b.dataset.tab === activeTab),
     );
+  if (activeTab === "customers") {
+    $("adminView").innerHTML = head("Clientes", "Consulte os clientes cadastrados na loja.") + `<div class="admin-card"><form id="customerSearch" class="admin-toolbar"><input name="q" maxlength="100" placeholder="Nome ou e-mail" value="${esc(search)}"><button class="btn secondary">Buscar</button></form><div id="customerArea" aria-live="polite"></div></div>`;
+    $("customerSearch").onsubmit = e => { e.preventDefault(); search = new FormData(e.target).get("q"); tablePage=1; loadCustomers(); };
+    loadCustomers(); return;
+  }
   $("adminView").innerHTML =
     activeTab === "dashboard" ? dashboard() : dataTable(activeTab);
   if ($("adminSearch"))
     $("adminSearch").oninput = (e) => {
-      search = e.target.value;
+      search = e.target.value; tablePage = 1;
       const focus = e.target.selectionStart;
       renderAdmin();
       $("adminSearch").focus();
@@ -368,17 +391,19 @@ function record(t, id) {
     opts = order
       ? ["Simulado", "Em preparação", "Concluído", "Cancelado"]
       : ["Simulada", "Confirmada", "Cancelada"];
-  let canceled = x.status === opts.at(-1);
+  const transitions = order ? {"Simulado":["Em preparação","Cancelado"],"Em preparação":["Concluído","Cancelado"]} : {"Simulada":["Confirmada","Cancelada"],"Confirmada":["Cancelada"]};
+  opts = transitions[x.status] || [];
+  let canceled = !opts.length;
   modal(
     order ? "Detalhes do pedido" : "Detalhes da inscrição",
     `<div class="detail-list"><div><b>${esc(x.id)}</b><br>${esc(x.name)} · ${formatDate(x.created)}</div><div><b>${order ? "Produtos" : "Oficina"}</b><br>${order ? (x.products || []).map(esc).join("<br>") : esc(x.course)}</div><div><b>Pagamento</b><br>${esc(x.payment)} · ${money(x.total)}${order ? "<br>" + esc(x.delivery) : ""}</div>${order && x.contact ? "<div><b>Contato fictício</b><br>" + esc(x.contact) + "</div>" : ""}</div><form class="form-grid" id="statusForm" style="margin-top:15px">${
       canceled
-        ? "<p>Registro cancelado.</p>"
+        ? "<p>Registro encerrado.</p>"
         : selectField(
             "Status",
             "status",
             opts.map((s) => [s, s]),
-            x.status,
+            opts[0],
           )
     }<div class="form-footer"><button type="button" class="btn secondary" data-close-admin>Fechar</button>${canceled ? "" : '<button class="btn primary">Salvar status</button>'}</div></form>`,
   );
@@ -396,6 +421,7 @@ document.addEventListener("click", (e) => {
   let t = e.target.closest("button");
   if (!t) return;
   if (t.dataset.tab) nav(t.dataset.tab);
+  if (t.dataset.adminPage) { tablePage=Number(t.dataset.adminPage); if(activeTab==="customers") loadCustomers(); else renderAdmin(); }
   if (t.dataset.new) editor(t.dataset.new);
   if (t.dataset.edit) editor(t.dataset.edit, Number(t.dataset.id));
   if (t.dataset.delete) deleteRecord(t.dataset.delete, Number(t.dataset.id));
@@ -406,7 +432,7 @@ window.addEventListener("hashchange", () => {
   let t = location.hash.slice(1);
   if (labels[t] && t !== activeTab) {
     activeTab = t;
-    search = "";
+    search = ""; tablePage=1;
     refresh();
   }
 });
@@ -422,3 +448,21 @@ $("logout").onclick = async () => {
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
+
+
+let activity = null;
+async function checkActivity() {
+  if(document.hidden) return;
+  try {
+    const data = await api("admin/activity");
+    const btn = $("activityButton");
+    btn.hidden = false;
+    btn.textContent = `Pendentes: ${data.orders} pedidos · ${data.enrollments} inscrições`;
+    if(activity && (data.orders > activity.orders || data.enrollments > activity.enrollments)) toast("Nova atividade de teste na loja. Confira o painel.");
+    activity = data;
+  } catch { /* No claim of delivery when disconnected. */ }
+}
+$("activityButton").onclick = async () => { await refresh(); nav(activity?.orders ? "orders" : "enrollments"); };
+checkActivity();
+setInterval(checkActivity, 60000);
+document.addEventListener("visibilitychange", checkActivity);
