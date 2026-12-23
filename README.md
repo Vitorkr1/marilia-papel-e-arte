@@ -17,9 +17,9 @@ Use um repositório privado novo. Suba o conteúdo desta pasta com render.yaml n
 Cadastre pessoalmente sua conta e copie seu identificador em Minha conta. No terminal confiável com acesso ao mesmo MongoDB, use `npm run admin -- seu-email identificador`. Confira os dois valores antes de executar. A promoção encerra as sessões anteriores. Entre novamente e abra /admin.html. No celular o link também fica no rodapé. Não há senha padrão e o cadastro público só cria clientes.
 
 ## Limites antes da abertura comercial
-- Carrinho anônimo fica em memória até o login. Carrinho autenticado, contas, sessões, categorias, imagens dos cadastros, produtos, oficinas, pedidos, inscrições e auditoria administrativa usam MongoDB. Imagens de referência e marca fazem parte dos arquivos estáticos.
+- Carrinho anônimo fica na sessão do navegador até o login. Carrinho autenticado, contas, sessões, categorias, imagens dos cadastros, produtos, oficinas, pedidos, inscrições e auditoria administrativa usam MongoDB. Imagens de referência e marca fazem parte dos arquivos estáticos.
 - O total é recalculado no servidor. As reservas e baixas são transacionais. Alterações concorrentes podem exigir recarregar a página. Frete combinado à parte. O cancelamento repõe estoque ou vaga.
-- Não use dados reais de clientes nesta fase. Faltam verificação de e-mail, recuperação de senha, segundo fator do administrador, políticas de privacidade e retenção, backups com restauração testada, revisão independente e testes de carga. A limitação por IP fica em memória por instância. O catálogo e o histórico ainda são lidos sem paginação. Não integre pagamentos antes de validar todo o fluxo.
+- Não use dados reais de clientes nesta fase. Faltam verificação de e-mail, recuperação de senha, segundo fator do administrador, políticas de privacidade e retenção, backups com restauração testada, revisão independente e testes de carga. A limitação por IP fica em memória por instância. A vitrine e as tabelas locais paginam a exibição; /api/store ainda lê o catálogo local e o histórico completos. A publicação do catálogo oficial de 10 mil itens exige paginação no servidor e teste de carga. Não integre pagamentos antes de validar todo o fluxo.
 
 ## Login com Google (opcional)
 No Google Cloud Console, crie um OAuth Client **Web application** e configure a tela de consentimento. Cadastre a URI de redirecionamento exata:
@@ -28,3 +28,11 @@ Para ambiente local a URI é `http://127.0.0.1:3000/api/auth/google/callback` (q
 No Render, defina os segredos `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no serviço; não altere as variáveis existentes. O botão só fica habilitado se ambos estiverem configurados. Se o app Google estiver em modo Testing, adicione as contas de teste autorizadas.
 O fluxo usa authorization code, PKCE S256, state/nonce únicos, cookie HttpOnly, TLS e assinatura RSA do ID token, além de aud/iss/exp e e-mail verificado. Identidade é vinculada pelo sub do Google. Contas de senha existentes precisam entrar e confirmar a senha para vincular, com e-mail coincidente. Não há associação automática por e-mail. Administradores continuam usando senha; não promova contas exclusivamente Google.
 Não armazenamos access/refresh token do Google. Execute `node --test google-auth.test.js` para testar a validação criptográfica e a configuração do fluxo. Realize a autenticação ponta a ponta somente após configurar as credenciais reais.
+
+
+## Conta, oficinas e operação demonstrativa
+- A conta permite editar o nome, trocar a senha mediante confirmação da atual (encerra todas as sessões) e consultar o histórico próprio e alterações de status. Contas somente Google não têm senha local. O painel lista clientes por páginas, sem hashes ou tokens.
+- No catálogo de oficinas, o botão Copiar link da oficina gera um endereço individual que encaminha para inscrição após login. As vagas e inscrições ainda são simuladas, sem cobrança ou confirmação comercial.
+- O painel mostra pedidos e inscrições de teste pendentes e consulta o contador a cada minuto enquanto visível. Não envia e-mail, WhatsApp ou notificações push. Cancelamentos são finais e devolvem a vaga/estoque local uma única vez.
+- A integração comercial permanece isolada da demo; não ative venda real antes da confirmação da Velo, da configuração de pagamentos, fretes e revisão de segurança.
+- Testes unitários/HTTP: `node --test account.test.js integrations/*.test.mjs`.

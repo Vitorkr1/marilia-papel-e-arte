@@ -12,7 +12,8 @@ function clearGuestCart() { try { sessionStorage.removeItem(guestCartKey); } cat
 let cart = readGuestCart(),
   cat = 0,
   query = "",
-  sort = "default";
+  sort = "default", page = 1;
+const pageSize = 24;
 const listCart = () =>
   db.items.filter((i) => i.active && i.stock > 0 && cart[i.id] > 0);
 function syncCart() {
@@ -26,6 +27,7 @@ function syncCart() {
 const cartTotal = () => listCart().reduce((s, i) => s + i.p * cart[i.id], 0);
 const qtyCount = () => listCart().reduce((s, i) => s + cart[i.id], 0);
 function setCat(c) {
+  page = 1;
   cat = Number(c) || 0;
   query = "";
   $("search").value = "";
@@ -63,26 +65,29 @@ function render() {
       i.active &&
       (!cat || i.cid === cat) &&
       (!query ||
-        (i.n + " " + catName(i.cid) + " " + i.desc)
+        (i.n + " " + catName(i.cid) + " " + i.desc + " " + (i.sku || ""))
           .toLowerCase()
           .includes(query.toLowerCase())),
   );
   if (sort !== "default")
     filtered.sort((a, b) => (sort === "asc" ? a.p - b.p : b.p - a.p));
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  page = Math.min(page, pages);
   $("products").innerHTML =
-    filtered
+    filtered.slice((page-1)*pageSize, page*pageSize)
       .map(
         (i) =>
-          `<article class="product"><button class="product-image" data-detail="${i.id}" aria-label="Ver detalhes de ${esc(i.n)}"><img src="${asset(i.img)}" alt="${esc(i.n)}">${i.stock === 0 ? '<span class="stock-badge">Esgotado</span>' : ""}</button><div class="product-body"><small>${esc(catName(i.cid))}</small><h3><button class="name-btn" data-detail="${i.id}">${esc(i.n)}</button></h3><span class="price">${money(i.p)}</span><small class="stock-line">${i.stock > 0 ? "Disponível em estoque" : "Indisponível no momento"}</small><button class="btn primary" data-add="${i.id}" ${i.stock ? "" : "disabled"}>Adicionar ao carrinho</button></div></article>`,
+          `<article class="product"><button class="product-image" data-detail="${i.id}" aria-label="Ver detalhes de ${esc(i.n)}"><img loading="lazy" decoding="async" src="${asset(i.img)}" alt="${esc(i.n)}">${i.stock === 0 ? '<span class="stock-badge">Esgotado</span>' : ""}</button><div class="product-body"><small>${esc(catName(i.cid))}</small><h3><button class="name-btn" data-detail="${i.id}">${esc(i.n)}</button></h3><span class="price">${money(i.p)}</span><small class="stock-line">${i.stock > 0 ? "Disponível em estoque" : "Indisponível no momento"}</small><button class="btn primary" data-add="${i.id}" ${i.stock ? "" : "disabled"}>Adicionar ao carrinho</button></div></article>`,
       )
       .join("") ||
     '<p class="empty">Nenhum produto encontrado. Tente outra busca.</p>';
+  $("catalogPager").innerHTML = filtered.length ? `<span>${filtered.length} produtos · Página ${page} de ${pages}</span><button class="btn secondary" data-page="${page-1}" ${page===1?"disabled":""}>Anterior</button><button class="btn secondary" data-page="${page+1}" ${page===pages?"disabled":""}>Próxima</button>` : "";
   $("workshops").innerHTML =
     db.courses
       .filter((c) => c.active)
       .map(
         (c) =>
-          `<article class="workshop"><img src="${asset(c.img)}" alt="${esc(c.n)}"><div><small>${esc(c.date)}</small><h3>${esc(c.n)}</h3><p>${esc(c.desc)}</p><span class="price">${money(c.p)}</span><div class="availability">${slots(c) > 0 ? slots(c) + " vagas disponíveis" : "Turma lotada"}</div><button class="btn primary" data-course="${c.id}" ${slots(c) ? "" : "disabled"}>Quero me inscrever</button></div></article>`,
+          `<article class="workshop"><img src="${asset(c.img)}" alt="${esc(c.n)}"><div><small>${esc(c.date)}</small><h3>${esc(c.n)}</h3><p>${esc(c.desc)}</p><span class="price">${money(c.p)}</span><div class="availability">${slots(c) > 0 ? slots(c) + " vagas disponíveis" : "Turma lotada"}</div><button class="btn primary" data-course="${c.id}" ${slots(c) ? "" : "disabled"}>Quero me inscrever</button><button class="text-btn" data-share-course="${c.id}">Copiar link da oficina</button></div></article>`,
       )
       .join("") ||
     '<p class="empty">Nenhuma oficina disponível no momento.</p>';
@@ -184,6 +189,9 @@ function checkout() {
   };
   $("orderForm").onsubmit = async (e) => {
     e.preventDefault();
+    const submit = e.target.querySelector("button[type=submit],button:not([type])");
+    if (submit.disabled) return; submit.disabled = true;
+    try {
     let f = new FormData(e.target);
     await pending;
     await api("orders", {
@@ -201,6 +209,7 @@ function checkout() {
       "Pedido registrado",
       '<p>Consulte o pedido em Minha conta. O pagamento é simulado.</p><button class="btn primary" data-dismiss>Continuar comprando</button>',
     );
+    } catch(err) { toast(err.message); } finally { submit.disabled=false; }
   };
 }
 function register(id) {
@@ -213,6 +222,9 @@ function register(id) {
   );
   $("registration").onsubmit = async (e) => {
     e.preventDefault();
+    const submit = e.target.querySelector("button[type=submit],button:not([type])");
+    if (submit.disabled) return; submit.disabled = true;
+    try {
     await api("enrollments", {
       version: db.version,
       courseId: id,
@@ -224,6 +236,7 @@ function register(id) {
       "Inscrição registrada",
       '<p>Consulte a inscrição em Minha conta. Pagamento simulado.</p><button class="btn primary" data-dismiss>Voltar às oficinas</button>',
     );
+    } catch(err) { toast(err.message); } finally { submit.disabled=false; }
   };
 }
 function whatsapp() {
@@ -282,7 +295,21 @@ document.addEventListener("click", async (e) => {
     renderCart();
     toast("Item removido");
   }
-  if (t.dataset.course) register(Number(t.dataset.course));
+  if (t.dataset.page) { page = Number(t.dataset.page); render(); $("produtos").scrollIntoView({behavior:"smooth"}); }
+  if (t.dataset.course) {
+    const url = new URL(location.href);
+    url.searchParams.set("oficina", t.dataset.course);
+    url.hash = "oficinas";
+    history.replaceState(null, "", url);
+    register(Number(t.dataset.course));
+  }
+  if (t.dataset.shareCourse) {
+    const link = new URL("/", location.origin);
+    link.searchParams.set("oficina", t.dataset.shareCourse);
+    link.hash = "oficinas";
+    try { await navigator.clipboard.writeText(link.href); toast("Link copiado"); }
+    catch { openModal("Link da oficina", `<label>Copie o endereço<input readonly value="${esc(link.href)}"></label>`); }
+  }
   if (t.hasAttribute("data-close")) closeCart();
   if (t.hasAttribute("data-dismiss")) $("modal").close();
   if (t.id === "linkGoogle") linkGoogle();
@@ -296,37 +323,45 @@ document.addEventListener("click", async (e) => {
 $("cartBtn").onclick = openCart;
 $("overlay").onclick = closeCart;
 $("allBtn").onclick = () => setCat(0);
-$("accountBtn").onclick = () =>
-  !db.user
-    ? login()
-    : openModal(
-        "Minha conta",
-        `<p>${esc(db.user.name)} · ${esc(db.user.email)}</p><p>Identificador da conta <code>${esc(db.user.accountId)}</code></p><div class="account-actions"><button data-logout class="btn secondary">Sair da conta</button>${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button type="button" class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span class="account-link-status">Google vinculado</span>' : ""}<button type="button" class="text-btn" id="copyAccount">Copiar identificador</button></div><h3>Pedidos recentes</h3>${
-          db.orders
-            .slice(0, 3)
-            .map(
-              (o) =>
-                `<div class="notice">${esc(o.id)} · ${money(o.total)} · ${esc(o.status)}</div>`,
-            )
-            .join("") || "<p>Nenhum pedido registrado.</p>"
-        }<h3>Inscrições recentes</h3>${
-          db.enrollments
-            .slice(0, 3)
-            .map(
-              (o) =>
-                `<div class="notice">${esc(o.course)} · ${esc(o.status)}</div>`,
-            )
-            .join("") || "<p>Nenhuma inscrição registrada.</p>"
-        }`,
-      );
+async function accountView() {
+  if (!db.user) return login();
+  await loadStore();
+  if (!db.user) return login();
+  const historyRows = (rows, isOrder) => rows.map(o => `<details class="notice"><summary>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)} · ${money(o.total)} · ${esc(o.status)}</summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}<p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || "<p>Nenhum registro.</p>";
+  openModal("Minha conta", `<p>${esc(db.user.name)} · ${esc(db.user.email)}</p><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details><div class="account-actions"><button data-logout class="btn secondary">Sair da conta</button><button id="editProfile" class="btn secondary">Editar nome</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><h3>Meus pedidos e atualizações</h3>${historyRows(db.orders,true)}<h3>Minhas inscrições</h3>${historyRows(db.enrollments,false)}<button class="text-btn" id="refreshAccount">Atualizar histórico</button>`);
+  $("refreshAccount").onclick = accountView;
+  $("editProfile").onclick = () => {
+    openModal("Editar nome", `<form id="profileForm" class="form-grid"><label>Nome completo<input name="name" required maxlength="100" value="${esc(db.user.name)}"></label><button class="btn primary">Salvar</button></form>`);
+    $("profileForm").onsubmit = async e => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button"); btn.disabled = true;
+      try { await api("account", Object.fromEntries(new FormData(e.target)), "PATCH"); await accountView(); toast("Nome atualizado"); }
+      catch(err) { toast(err.message); } finally { btn.disabled = false; }
+    };
+  };
+  if ($("changePassword")) $("changePassword").onclick = () => {
+    openModal("Alterar senha", '<form class="form-grid" id="passwordForm"><p>Ao alterar sua senha, todas as sessões serão encerradas.</p><label>Senha atual<input name="current" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label><label>Nova senha<input name="next" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><label>Confirme a nova senha<input name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><button class="btn primary">Alterar senha e sair</button></form>');
+    $("passwordForm").onsubmit = async e => {
+      e.preventDefault();
+      const {current,next,confirm} = Object.fromEntries(new FormData(e.target));
+      if (next !== confirm) return toast("As senhas não conferem");
+      const btn = e.target.querySelector("button"); btn.disabled = true;
+      try { await pending.catch(()=>{}); await api("account/password",{current,next}); clearGuestCart(); location.replace("/?entrar=1"); }
+      catch(err) { toast(err.message); } finally { btn.disabled = false; }
+    };
+  };
+}
+$("accountBtn").onclick = accountView;
 $("searchForm").onsubmit = (e) => {
   e.preventDefault();
+  page = 1;
   query = $("search").value.trim();
   cat = 0;
   render();
   $("produtos").scrollIntoView({ behavior: "smooth" });
 };
 $("sort").onchange = (e) => {
+  page = 1;
   sort = e.target.value;
   render();
 };
@@ -357,7 +392,7 @@ function persist() {
 async function googleStart(input, button, errorEl) {
   button.disabled = true;
   try {
-    if (input.mode === "login") writeGuestCart(cart);
+    if (input.mode === "login") { writeGuestCart(cart); try { sessionStorage.setItem("marilia.course", new URLSearchParams(location.search).get("oficina") || ""); } catch {} }
     const result = await api("auth/google/start", input);
     const url = new URL(result.url);
     if (url.origin !== "https://accounts.google.com") throw Error("Endereço de login inválido");
@@ -408,8 +443,7 @@ function login(create = false, message = "") {
       await api(create ? "register" : "login", Object.fromEntries(new FormData(e.target)));
       await start(true);
       $("modal").close();
-      if (qtyCount()) openCart();
-      else toast("Você entrou na loja");
+      if (!openLinkedCourse()) { if (qtyCount()) openCart(); else toast("Você entrou na loja"); }
     } catch (error) {
       $("authError").textContent = error.message;
       $("authError").hidden = false;
@@ -433,6 +467,17 @@ async function start(merge = false) {
   render();
   if (!merge && location.search.includes("entrar") && !db.user) login();
 }
+function openLinkedCourse() {
+  const url = new URL(location.href);
+  let selected = url.searchParams.get("oficina");
+  try { selected ||= sessionStorage.getItem("marilia.course"); sessionStorage.removeItem("marilia.course"); } catch {}
+  if (!selected) return false;
+  if (!db.courses.some(c=>c.id===Number(selected) && c.active)) { toast("Oficina indisponível"); return false; }
+  url.searchParams.set("oficina", selected);
+  url.hash = "oficinas"; history.replaceState(null,"",url);
+  $("oficinas").scrollIntoView();
+  register(Number(selected)); return true;
+}
 const googleResult = new URLSearchParams(location.search).get("google");
 if (googleResult) history.replaceState(null, "", location.pathname + location.hash);
 start(googleResult === "success").then(() => {
@@ -442,10 +487,12 @@ start(googleResult === "success").then(() => {
     conflict: "Já existe uma conta ou vínculo diferente para esse e-mail. Entre com sua senha e vincule em Minha conta.",
     restricted: "Para acesso administrativo, entre com e-mail e senha.",
   };
-  if (googleResult === "success" && db.user) { toast("Bem-vindo à loja!"); if(qtyCount())openCart(); }
+  if (googleResult === "success" && db.user) { toast("Bem-vindo à loja!"); if(!openLinkedCourse() && qtyCount())openCart(); }
   else if (googleResult === "linked") toast("Conta Google vinculada com sucesso");
   else if (messages[googleResult]) { if(db.user) toast(messages[googleResult]); else login(false,messages[googleResult]); }
+  else if (!googleResult && new URLSearchParams(location.search).has("oficina")) openLinkedCourse();
 });
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
+
