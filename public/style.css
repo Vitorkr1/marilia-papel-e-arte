@@ -1869,3 +1869,26 @@ body:not(.admin-page) header { box-shadow:0 4px 18px #102c5910; }
   .account-welcome {display:grid;padding:18px;}
   .account-data {grid-template-columns:1fr;gap:5px;}
 }
+
+/* Management console */
+.admin-page { font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+.admin-page .admin-topbar { border-bottom:1px solid #e4e7ec; }
+.admin-page .sidebar { background:#142b60; overflow-y:auto; }
+.admin-page .sidebar nav button { border-radius:8px;font-size:14px;padding:10px 12px; }
+.admin-page .sidebar nav button.selected { background:#ffffff20;box-shadow:inset 3px 0 #ffc527; }
+.admin-page .admin-heading h1 { font-size:clamp(25px,3vw,34px);letter-spacing:-.04em;color:#173477; }
+.admin-page .kpis { grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px; }
+.admin-page .kpi,.admin-page .admin-card { border-radius:14px;border:1px solid #e1e6ee;box-shadow:0 3px 12px #1f365808; }
+.admin-page .shortcut-grid { grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); }
+.admin-page .shortcut { border-radius:12px; }
+.admin-page .inventory-toolbar { flex-wrap:wrap;gap:8px; }
+.admin-page .inventory-toolbar input { flex:1 1 220px; }
+.admin-page .inventory-toolbar select { flex:1 1 125px; font-size:13px; }
+.admin-page .report-bars {display:grid;gap:12px;padding:10px 0;}
+.admin-page .report-bar { display:grid;grid-template-columns:42px minmax(50px,1fr) 85px;align-items:center;gap:8px;font-size:12px; }
+.admin-page progress { width:100%;height:12px;accent-color:#173477; }
+.admin-page .integration-card { padding:24px;display:grid;gap:12px;align-content:start; }
+.admin-page .integration-card h2 {font-size:22px;}
+.admin-page .integration-card p {color:#667085;}
+.admin-page .integration-card .btn {justify-self:start;}
+@media(max-width:720px) {.admin-page .sidebar{overflow:visible;} .admin-page .inventory-toolbar select{min-width:120px;} .admin-page .integration-card{padding:16px;}}

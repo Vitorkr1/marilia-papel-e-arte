@@ -39,13 +39,16 @@ async function api(path, data, method = "POST") {
   return result;
 }
 async function loadStore(admin = false) {
-  db = await api(admin ? "store?scope=admin" : "store");
+  const previousItems = db.items;
+  db = await api(admin ? "store?scope=admin&compact=1" : "store?compact=1");
+  if (!admin) db.items = previousItems;
   return db;
 }
 window.addEventListener("unhandledrejection", (e) =>
   toast(e.reason?.message || "Falha de conexão"),
 );
 const asset = (n) =>
+  typeof n === "string" && /^\/api\/catalog\/image\/\d+$/.test(n) ? n :
   typeof n === "string" &&
   /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(n)
     ? n

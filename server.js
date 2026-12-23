@@ -14,6 +14,8 @@ import {
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
+import { registerCatalog } from "./catalog.js";
+import { registerManagement } from "./management.js";
 import { registerAccountRoutes, nextStatuses } from "./account.js";
 import { privacyEvents, privacyHandler } from "./integrations/nuvemshop-privacy.mjs";
 import { registerDemoOAuth, demoConfig, openDemoToken } from "./integrations/nuvemshop-demo.mjs";
@@ -125,7 +127,8 @@ export function createApp({ col, tx }, origin) {
     app.post("/integrations/nuvemshop/lgpd/" + kind, limit(120),
       express.raw({ type: "application/json", limit: "128kb", inflate: false }),
       privacyHandler(kind, { col }));
-  app.use("/api", limit(600));
+  const apiLimit = limit(600);
+  app.use("/api", (req,res,next)=>req.path.startsWith("/catalog/image/") ? next() : apiLimit(req,res,next));
   app.use(["/api", "/admin.html", "/admin.js"], async (req, res, next) => {
     res.set("Cache-Control", "no-store");
     if (
@@ -154,6 +157,8 @@ export function createApp({ col, tx }, origin) {
     req.user?.role === "admin" ? next() : fail("Acesso restrito", 403);
   registerDemoOAuth(app, { col, admin, limit });
   registerAccountRoutes(app, { col, tx, auth, admin, limit, derive, fail });
+  registerCatalog(app,{col,admin,limit,fail});
+  registerManagement(app,{col,admin,limit});
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
     req.user?.role === "admin" ? next() : res.redirect("/?entrar=1"),
   );
@@ -281,6 +286,7 @@ export function createApp({ col, tx }, origin) {
   });
   app.get("/api/store", async (req, res) => {
     const full = req.query.scope === "admin";
+    const compact = req.query.compact === "1";
     if (full && req.user?.role !== "admin") fail("Acesso restrito", 403);
     const u = req.user,
       d = {
@@ -299,12 +305,13 @@ export function createApp({ col, tx }, origin) {
               ? { uid: u?._id }
               : { active: true };
         d[k] =
-          personal && !u
+          (compact && k === "items") || (personal && !u)
             ? []
             : (
                 await col(k)
-                  .find(filter, o)
+                  .find(filter, k === "items" ? {...o,projection:{img:0}} : o)
                   .sort(personal ? { created: -1 } : { id: 1 })
+                  .limit(k === "items" ? 100 : 0)
                   .toArray()
               ).map(clean);
       }
@@ -433,6 +440,7 @@ export function createApp({ col, tx }, origin) {
           status: z.string().optional(),
         })
         .parse(body);
+      let auditedRef=ref;
       const c = col(k),
         old = ref ? await c.findOne({ id: ref }, o) : null;
       if (action !== "create" && !old) fail("Cadastro não encontrado", 404);
@@ -495,11 +503,11 @@ export function createApp({ col, tx }, origin) {
           x.used = action === "edit" ? old.used : 0;
           if (x.capacity < x.used) fail("Capacidade insuficiente");
         }
-        if (action === "create") await c.insertOne({ ...x, id: randomInt(1000000000, 2 ** 48 - 1) }, o);
+        if (action === "create") { x.id = randomInt(1000000000, 2 ** 48 - 1); auditedRef=x.id; await c.insertOne(x, o); }
         else await c.updateOne({ id: ref }, { $set: x }, o);
       }
       await col("audit").insertOne(
-        { actor: u._id, kind: k, action, ref, at: new Date() },
+        { actor: u._id, kind: k, action, ref:auditedRef, at: new Date() },
         o,
       );
     }),

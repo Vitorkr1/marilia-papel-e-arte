@@ -32,6 +32,10 @@ export async function connect(
     { unique: true, partialFilterExpression: { live: true } },
   );
   await col("orders").createIndex({ uid: 1, created: -1 });
+  await col("items").createIndex({active:1,cid:1,id:1});
+  await col("items").createIndex({active:1,p:1,id:1});
+  await col("items").createIndex({active:1,cid:1,p:1,id:1});
+  await col("audit").createIndex({at:-1,_id:-1});
   const tx = (fn) =>
     client.withSession((s) =>
       s.withTransaction(() => fn({ session: s }), {
@@ -54,3 +58,4 @@ export async function connect(
   });
   return { client, col, tx };
 }
+
