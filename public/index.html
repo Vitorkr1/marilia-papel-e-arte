@@ -40,7 +40,7 @@
           ><button class="icon-btn" id="accountBtn">
             <span class="outline-icon person-icon" aria-hidden="true"></span
             ><small>Entrar</small></button
-          ><button class="icon-btn cart-btn" id="cartBtn">
+          ><button class="icon-btn cart-btn" id="cartBtn" aria-controls="drawer" aria-expanded="false">
             <span class="outline-icon bag-icon" aria-hidden="true"
               ><b id="cartCount">0</b></span
             ><small>Meu carrinho</small>
@@ -80,7 +80,7 @@
             src="assets/confeitaria.jpg"
             alt="Materiais de confeitaria"
           /><img src="assets/bomboniere.jpg" alt="Doces coloridos" />
-          <div class="hero-note">Sua criatividade<br />começa aqui.</div>
+          
         </div>
       </section>
       <div class="benefits wrap">
@@ -92,7 +92,7 @@
         </div>
         <div>
           <span class="benefit-icon">◇</span>
-          <section><b>Pagamento online</b><small>Pix e cartão</small></section>
+          <section><b>Pagamento online</b><small>Em preparação</small></section>
         </div>
         <div>
           <span class="benefit-icon">✚</span>
@@ -208,14 +208,20 @@
         <span>Desenvolvido por CriaTech</span>
       </div>
     </footer>
+    <button type="button" id="floatingCart" class="floating-cart" aria-controls="drawer" aria-expanded="false" hidden>
+      <span class="floating-cart-icon" aria-hidden="true"><span class="outline-icon bag-icon"></span><span id="floatingCount" class="floating-count">0</span></span>
+      <span class="floating-cart-copy"><strong id="floatingLabel">Meu carrinho</strong><small id="floatingSubtotal">R$ 0,00</small></span>
+      <span class="floating-chevron" aria-hidden="true">›</span>
+    </button>
+    <span class="sr-only" id="cartAnnouncement" role="status" aria-live="polite"></span>
     <div class="overlay" id="overlay" hidden></div>
-    <aside class="drawer" id="drawer" hidden aria-label="Carrinho">
+    <aside class="drawer" id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
       <div class="drawer-head">
         <div>
-          <h2>Meu carrinho</h2>
+          <h2 id="drawerTitle">Meu carrinho</h2>
           <small id="drawerSubtitle"></small>
         </div>
-        <button class="close" data-close>×</button>
+        <button class="close" data-close aria-label="Fechar carrinho">×</button>
       </div>
       <div id="cartBody"></div>
       <div class="drawer-bottom" id="cartBottom"></div>
@@ -226,4 +232,5 @@
     <script src="app.js"></script>
   </body>
 </html>
+
 
