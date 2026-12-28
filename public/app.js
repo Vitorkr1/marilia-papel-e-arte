@@ -223,6 +223,14 @@ function detail(id) {
     }
   };
 }
+function requestReference() {
+  let previous, reference;
+  return payload => {
+    const key = JSON.stringify(payload);
+    if (key !== previous) { previous = key; reference = crypto.randomUUID(); }
+    return { ...payload, version: db.version, requestId: reference };
+  };
+}
 function checkout() {
   if (!db.user) {
     closeCart();
@@ -247,6 +255,7 @@ function checkout() {
     $("addressLabel").querySelector("input").required =
       !$("addressLabel").hidden;
   };
+  const orderReference = requestReference();
   $("orderForm").onsubmit = async (e) => {
     e.preventDefault();
     const submit = e.target.querySelector("button[type=submit],button:not([type])");
@@ -254,21 +263,19 @@ function checkout() {
     try {
     let f = new FormData(e.target);
     await pending;
-    await api("orders", {
-      version: db.version,
+    await api("orders", orderReference({
       lines: cartLines(),
       contact: f.get("contact"),
       address: f.get("address"),
       payment: f.get("payment"),
       delivery: f.get("delivery"),
-    });
+    }));
     cart = {};
-    await loadStore();
-    await render();
     openModal(
       "Pedido registrado",
       '<p>Consulte o pedido em Minha conta. O pagamento é simulado.</p><button class="btn primary" data-dismiss>Continuar comprando</button>',
     );
+    try { await loadStore(); await render(); } catch { toast("Pedido registrado. Atualize a página para conferir."); }
     } catch(err) { toast(err.message); } finally { submit.disabled=false; }
   };
 }
@@ -280,22 +287,21 @@ function register(id) {
     "Inscrição na oficina",
     `<div class="registration-info"><img src="${asset(c.img)}" alt=""><div><h3>${esc(c.n)}</h3><p>${esc(c.date)} · ${slots(c)} vagas</p><span class="price">${money(c.p)}</span></div></div><div class="notice">Use dados fictícios. Nenhuma inscrição ou pagamento real será enviado.</div><form class="form-grid" id="registration"><b>${esc(db.user.name)} · ${esc(db.user.email)}</b><label>Forma de pagamento<select name="payment"><option>Pix</option><option>Cartão de crédito</option></select></label><button class="btn primary">Simular inscrição · ${money(c.p)}</button></form>`,
   );
+  const enrollmentReference = requestReference();
   $("registration").onsubmit = async (e) => {
     e.preventDefault();
     const submit = e.target.querySelector("button[type=submit],button:not([type])");
     if (submit.disabled) return; submit.disabled = true;
     try {
-    await api("enrollments", {
-      version: db.version,
+    await api("enrollments", enrollmentReference({
       courseId: id,
       payment: new FormData(e.target).get("payment"),
-    });
-    await loadStore();
-    await render();
+    }));
     openModal(
       "Inscrição registrada",
       '<p>Consulte a inscrição em Minha conta. Pagamento simulado.</p><button class="btn primary" data-dismiss>Voltar às oficinas</button>',
     );
+    try { await loadStore(); await render(); } catch { toast("Inscrição registrada. Atualize a página para conferir."); }
     } catch(err) { toast(err.message); } finally { submit.disabled=false; }
   };
 }
@@ -530,6 +536,31 @@ function linkGoogle() {
     googleStart({mode:"link",password:new FormData(e.target).get("password")},e.target.querySelector("button"),$("linkError"));
   };
 }
+function recoveryRequest() {
+  openModal("Recuperar senha", '<form id="recoveryForm" class="form-grid"><p>Informe o e-mail cadastrado. Caso seja elegível, você receberá um link válido por 20 minutos.</p><label>E-mail<input name="email" type="email" autocomplete="email" required maxlength="254"></label><button class="btn primary">Enviar link</button><button type="button" id="backLogin" class="text-btn">Voltar ao login</button></form>');
+  $("backLogin").onclick = () => login();
+  $("recoveryForm").onsubmit = async e => {
+    e.preventDefault(); const b=e.target.querySelector("button"); if(b.disabled)return; b.disabled=true;
+    try {
+      await api("auth/recovery/request", {email:new FormData(e.target).get("email")});
+      openModal("Confira seu e-mail", '<p>Se houver uma conta elegível, enviaremos as instruções. Confira a caixa de spam. Contas Google e administrativas usam seus próprios meios de acesso.</p><button class="btn primary" id="backLogin">Voltar ao login</button>');
+      $("backLogin").onclick=()=>login();
+    } catch(err){toast(err.message);} finally{b.disabled=false;}
+  };
+}
+function recoveryReset(token) {
+  openModal("Criar nova senha", '<form id="resetForm" class="form-grid"><label>Nova senha<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><label>Confirme a senha<input name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label><button class="btn primary">Redefinir senha</button></form>');
+  $("resetForm").onsubmit=async e=>{
+    e.preventDefault();const b=e.target.querySelector("button"); if(b.disabled)return;
+    const {password,confirm}=Object.fromEntries(new FormData(e.target));
+    if(password!==confirm)return toast("As senhas não conferem");
+    b.disabled=true;
+    try{
+      await api("auth/recovery/reset",{token,password});
+      location.replace("/?entrar=1");
+    }catch(err){toast(err.message);}finally{b.disabled=false;}
+  };
+}
 function login(create = false, message = "") {
   openModal(
     create ? "Crie sua conta" : "Bem-vindo à loja",
@@ -542,9 +573,11 @@ function login(create = false, message = "") {
     <label>Senha<div class="password-field"><input id="accessPassword" name="password" autocomplete="${create ? "new-password" : "current-password"}" type="password" required minlength="12" maxlength="128" placeholder="Mínimo de 12 caracteres"><button id="togglePassword" type="button" class="text-btn" aria-pressed="false">Mostrar</button></div></label>
     <p class="auth-error" id="authError" role="alert" ${message ? "" : "hidden"}>${esc(message)}</p>
     <button class="btn primary" type="submit">${create ? "Criar minha conta" : "Entrar"}</button>
+    ${!create && db.recoveryEnabled ? '<button type="button" class="text-btn" id="forgotPassword">Esqueci minha senha</button>' : ""}
     <button type="button" class="text-btn" data-switch="${create ? "login" : "register"}">${create ? "Já tenho conta · Entrar" : "Ainda não tem conta? Cadastre-se"}</button></form>`,
   );
   passwordToggle($("accessPassword"), $("togglePassword"));
+  if ($("forgotPassword")) $("forgotPassword").onclick = recoveryRequest;
   $("googleLogin").onclick = () => googleStart({mode:"login"}, $("googleLogin"), $("authError"));
   $("access").onsubmit = async (e) => {
     e.preventDefault();
@@ -590,12 +623,15 @@ function openLinkedCourse() {
   showView("oficinas");
   register(Number(selected)); return true;
 }
+const recoveryToken = /^#redefinir=([a-f0-9]{64})$/.exec(location.hash)?.[1];
+if (recoveryToken) history.replaceState(null,"",location.pathname+location.search);
 const googleResult = new URLSearchParams(location.search).get("google");
 if (googleResult) history.replaceState(null, "", location.pathname + location.hash);
 start(googleResult === "success").then(() => {
   let initialView = location.hash.slice(1)||"inicio";
   if (googleResult === "success") { try { const previous = sessionStorage.getItem("marilia.returnView"); if (accountTabs.includes(previous)) initialView=previous; sessionStorage.removeItem("marilia.returnView"); } catch {} }
   showView(initialView, initialView !== (location.hash.slice(1)||"inicio"));
+  if(recoveryToken) { if(db.recoveryEnabled) recoveryReset(recoveryToken); else toast("Recuperação indisponível. Fale com a loja."); return; }
   const messages = {
     invalid: "Não foi possível validar o acesso com Google. Tente novamente.",
     cancelled: "A entrada com Google foi cancelada.",
@@ -610,5 +646,6 @@ start(googleResult === "success").then(() => {
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();
 });
+
 
 
