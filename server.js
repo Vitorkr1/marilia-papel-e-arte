@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
 import { fingerprint, previousRequest } from "./request-id.js";
+import { notificationSender, queueNotice, startNotificationWorker, registerNotificationAdmin } from "./notifications.js";
 import { registerRecovery } from "./recovery.js";
 import { registerCatalog } from "./catalog.js";
 import { registerManagement } from "./management.js";
@@ -83,7 +84,7 @@ const cart = z
   .max(100)
   .refine((a) => new Set(a.map((x) => x.id)).size === a.length);
 const clean = ({ _id, uid, requestId, requestFingerprint, ...rest }) => rest;
-export function createApp({ col, tx }, origin) {
+export function createApp({ col, tx }, origin, { notifications = Boolean(notificationSender()) } = {}) {
   const app = express(),
     secure = origin.startsWith("https://"),
     cookie = secure ? "__Host-session" : "dev-session",
@@ -147,7 +148,7 @@ export function createApp({ col, tx }, origin) {
       if (s)
         req.user = await col("users").findOne(
           { _id: s.uid },
-          { projection: { name: 1, email: 1, role: 1, cart: 1, googleSub: 1, hasPassword: { $eq: [{ $type: "$digest" }, "string"] } } },
+          { projection: { name: 1, email: 1, role: 1, cart: 1, googleSub: 1, emailVerifiedAt:1, hasPassword: { $eq: [{ $type: "$digest" }, "string"] } } },
         );
     }
     next();
@@ -162,6 +163,7 @@ export function createApp({ col, tx }, origin) {
   const recoveryEnabled = registerRecovery(app,{col,tx,derive,origin,limit,fail});
   registerCatalog(app,{col,admin,limit,fail});
   registerManagement(app,{col,admin,limit});
+  registerNotificationAdmin(app,{col,admin,limit,enabled:notifications});
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
     req.user?.role === "admin" ? next() : res.redirect("/?entrar=1"),
   );
@@ -295,8 +297,9 @@ export function createApp({ col, tx }, origin) {
       d = {
         googleAuth: Boolean(google),
         recoveryEnabled,
+        notificationsEnabled:notifications,
         user: u ? { name: u.name, email: u.email, role: u.role, cart: u.cart,
-          googleLinked: Boolean(u.googleSub), hasPassword: Boolean(u.hasPassword), accountId: String(u._id) } : null,
+          googleLinked: Boolean(u.googleSub), emailVerified:Boolean(u.googleSub||u.emailVerifiedAt), hasPassword: Boolean(u.hasPassword), accountId: String(u._id) } : null,
       };
     await tx(async (o) => {
       d.version = (await col("meta").findOne({ _id: "catalog" }, o)).version;
@@ -361,9 +364,11 @@ export function createApp({ col, tx }, origin) {
     created: new Date(),
     payment: p,
   });
+  const noticeConsent = (u,b) => Boolean(notifications && b.notifyDemo && u.role==="customer" && (u.googleSub||u.emailVerifiedAt));
+  const notify = async (kind,record,o) => { if(notifications && record.notifyDemo) await queueNotice(col,kind,record,origin,o); };
   app.post(
     "/api/orders",
-    auth,
+    auth, limit(12),
     change(async (body, o, u, reference) => {
       const b = z
         .strictObject({
@@ -372,6 +377,7 @@ export function createApp({ col, tx }, origin) {
           delivery: z.enum(["Retirar na loja", "Entrega (a combinar)"]),
           contact: z.string().max(60),
           address: z.string().max(250),
+          notifyDemo:z.boolean().optional(),
         })
         .parse(body);
       if (
@@ -391,8 +397,7 @@ export function createApp({ col, tx }, origin) {
       }
       const total =
         lines.reduce((s, l) => s + Math.round(l.price * 100) * l.qty, 0) / 100;
-      await col("orders").insertOne(
-        {
+      const order = {
           ...record(u, b.payment),
           ...reference,
           ...b,
@@ -400,17 +405,20 @@ export function createApp({ col, tx }, origin) {
           total,
           products: lines.map((l) => l.name + " × " + l.qty),
           status: "Simulado",
-        },
-        o,
-      );
+          notifyDemo:noticeConsent(u,b),
+          statusHistory:[{status:"Simulado",at:new Date()}],
+        };
+      await col("orders").insertOne(order,o);
+      await notify("orders",order,o);
       await col("users").updateOne({ _id: u._id }, { $set: { cart: [] } }, o);
     }, "orders"),
   );
   app.post(
     "/api/enrollments",
-    auth,
+    auth, limit(12),
     change(async (body, o, u, reference) => {
-      const b = z.strictObject({ courseId: id, payment }).parse(body);
+      const b = z.strictObject({ courseId: id, payment, notifyDemo:z.boolean().optional() }).parse(body);
+      if (await col("enrollments").findOne({courseId:b.courseId,uid:u._id,live:true},o)) fail("Você já possui uma inscrição ativa nesta oficina.",409);
       const c = await col("courses").findOneAndUpdate(
         {
           id: b.courseId,
@@ -421,8 +429,7 @@ export function createApp({ col, tx }, origin) {
         o,
       );
       if (!c) fail("Não há vagas", 409);
-      await col("enrollments").insertOne(
-        {
+      const enrollment = {
           ...record(u, b.payment),
           ...reference,
           ...b,
@@ -430,9 +437,12 @@ export function createApp({ col, tx }, origin) {
           total: c.p,
           live: true,
           status: "Simulada",
-        },
-        o,
-      );
+          notifyDemo:noticeConsent(u,b),
+          courseDate:c.date,
+          statusHistory:[{status:"Simulada",at:new Date()}],
+        };
+      await col("enrollments").insertOne(enrollment,o);
+      await notify("enrollments",enrollment,o);
     }, "enrollments"),
   );
   app.post(
@@ -477,17 +487,22 @@ export function createApp({ col, tx }, origin) {
               { $inc: { stock: l.qty } },
               o,
             );
-        if (cancel && !order)
-          await col("courses").updateOne(
-            { id: old.courseId },
+        if (cancel && !order) {
+          const result=await col("courses").updateOne(
+            { id: old.courseId, used:{$gt:0} },
             { $inc: { used: -1 } },
             o,
           );
+          if(!result.modifiedCount) fail("Vagas inconsistentes. Revise a oficina antes de cancelar.",409);
+        }
+        const at=new Date();
+        const history=old.statusHistory?.length ? old.statusHistory : [{status:old.status,at:old.updated||old.created}];
         await c.updateOne(
           { id: ref },
-          { $set: order ? { status, updated: new Date() } : { status, live: !cancel, updated: new Date() } },
+          { $set: {status,updated:at,statusHistory:[...history,{status,at}],...(!order?{live:!cancel}:{})} },
           o,
         );
+        await notify(k,{...old,status},o);
       } else if (action === "delete") {
         if (
           (k === "cats" && (await col("items").findOne({ cid: ref }, o))) ||
@@ -562,6 +577,7 @@ export function createApp({ col, tx }, origin) {
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const database = await connect();
+  startNotificationWorker(database.col);
   const config=demoConfig();
   if(config) {
     startAutoWorker(createSyncEngine({col:database.col,config,openToken:openDemoToken}),{onError:()=>console.warn("Sincronização demo: tentativa adiada.")});
