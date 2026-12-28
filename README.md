@@ -71,3 +71,58 @@ O limite de homologação é 50 mensagens por dia UTC, 8 por cliente.
 Execute `npm test` e valide o recebimento em uma caixa de teste antes de
 qualquer liberação comercial. Não configure vendas reais, fretes ou pagamento
 com esta etapa.
+
+## Preparação para lançamento — etapa de segurança e interface
+
+- No terminal em máquina confiável, gere uma chave independente com
+  `openssl rand -hex 32`. Copie o resultado para **ADMIN_MFA_KEY** no
+  ambiente do Render e guarde uma cópia em gerenciador de senhas. Nunca
+  envie essa chave pelo chat nem pelo Git. Não substitua a chave após a ativação
+  enquanto existirem contas protegidas. Acesse Admin → Segurança, confirme a
+  senha, cadastre a chave manualmente no aplicativo TOTP e confirme o código.
+  Guarde separadamente os oito códigos de recuperação de uso único. As outras
+  sessões são revogadas na ativação. O painel exige segundo fator após a
+  ativação; inclusão do código fica disponível no formulário de login.
+  Faça o primeiro teste com uma segunda conta administrativa de homologação
+  antes de ativar a conta principal. Se perder todos os acessos, será necessária
+  recuperação administrativa controlada fora do site.
+- Relatórios Excel reais (.xlsx) em Admin → Relatórios. Arquivos de até 1.000
+  registros, sem dados de contato ou endereço. Valores identificados como simulados.
+- `node ops/catalog-load.mjs` executa 80 requisições concorrentes sobre 10 mil
+  registros sintéticos em memória. Para medir MongoDB, use exclusivamente um
+  cluster de teste isolado e configure PERF_TEST_MONGO_URL e
+  PERF_TEST_CONFIRM=ISOLATED_TEST_CLUSTER. O script cria e remove somente
+  um banco com nome aleatório; não use a URI comercial. Não é teste de carga
+  real do Render nem de capacidade do Atlas.
+- Privacidade e condições estão em /politicas.html, com indicação explícita de
+  homologação. A aprovação da lojista e do responsável jurídico/contábil é
+  necessária antes da operação pública.
+- A loja fica com cabeçalho noindex por padrão; robots.txt e sitemap.xml estão
+  preparados para ativação após a conclusão comercial. Somente nessa ocasião
+  defina PUBLIC_INDEXING=true, revise os links, configure Search Console e envie
+  o sitemap. O domínio precisa ser confirmado pela lojista. No Render configure
+  Custom Domains e DNS conforme as instruções do serviço; revisar APP_ORIGIN,
+  callbacks OAuth Google e Nuvemshop, links de e-mail e certificados TLS.
+
+### Backup e restauração
+O backup não fica no disco efêmero do Render e não é executado pela aplicação.
+No Atlas, confirme o cluster, plano e preço da opção Backups antes de ativar
+snapshots automáticos. Restrinja o acesso ao backup e mantenha a criptografia.
+Teste a restauração apenas em cluster **separado**, nunca por cima da base atual.
+Compare contagens de documentos em users, items, orders, enrollments, courses e
+audit, verifique índices únicos e integridade de referências, autenticação com
+conta de teste e recuperação de catálogo. Registre data, tempo de recuperação
+e resultado; descarte o ambiente temporário conforme política acordada.
+Segredos de ambiente do Render devem ter uma cópia independente protegida
+(incluindo ADMIN_MFA_KEY e chaves da integração). Não envie dumps ou segredos
+por e-mail, Git ou como anexos em atendimento.
+
+Para validar as ferramentas de backup sem contratar o recurso do Atlas:
+instale MongoDB Database Tools em uma máquina confiável, configure
+BACKUP_TEST_MONGO_URL para um cluster TESTE isolado (nunca a URI da loja) e
+BACKUP_TEST_CONFIRM=ISOLATED_TEST_CLUSTER, então execute
+`node ops/backup-restore-test.mjs`. A rotina cria dois documentos fictícios,
+gera um arquivo temporário mongodump, restaura em outro banco de nome aleatório,
+compara documentos e índice único e remove somente os bancos criados por ela.
+Exige acesso de criação/remoção de bancos no ambiente separado.
+Não configura agendamento nem copia dados reais. Não execute no servidor Render.
