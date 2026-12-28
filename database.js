@@ -25,6 +25,9 @@ export async function connect(
   await col("oauthFlows").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   await col("sessions").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   await col("sessions").createIndex({ uid: 1 });
+  await col("passwordResets").createIndex({ tokenHash: 1 }, { unique: true });
+  await col("passwordResets").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
+  await col("recoveryLimits").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   for (const k of ["items", "cats", "courses", "orders", "enrollments"])
     await col(k).createIndex({ id: 1 }, { unique: true });
   await col("enrollments").createIndex(
@@ -32,6 +35,8 @@ export async function connect(
     { unique: true, partialFilterExpression: { live: true } },
   );
   await col("orders").createIndex({ uid: 1, created: -1 });
+  for (const kind of ["orders", "enrollments"])
+    await col(kind).createIndex({ uid: 1, requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: "string" } } });
   await col("items").createIndex({active:1,cid:1,id:1});
   await col("items").createIndex({active:1,p:1,id:1});
   await col("items").createIndex({active:1,cid:1,p:1,id:1});
@@ -58,4 +63,5 @@ export async function connect(
   });
   return { client, col, tx };
 }
+
 
