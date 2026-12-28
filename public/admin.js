@@ -10,6 +10,7 @@ const labels = {
   audit: "Histórico",
   integrations: "Integrações",
   notifications: "Notificações",
+  security: "Segurança",
 };
 const singular = { items: "produto", cats: "categoria", courses: "oficina" };
 let activeTab = location.hash.slice(1);
@@ -223,7 +224,7 @@ function reports(){
   if(!overview)return head("Relatórios","Dados indisponíveis no momento.");
   const inv=overview.inventory, max=Math.max(1,...overview.daily.map(x=>x.total));
   const chart=overview.daily.length?`<div class="report-bars">${overview.daily.map(x=>`<div class="report-bar"><span>${esc(x._id.slice(5).split("-").reverse().join("/"))}</span><progress max="${max}" value="${Math.max(0,x.total)}"></progress><b>${money(x.total)}</b></div>`).join("")}</div>`:'<p class="empty">Ainda não existem pedidos simulados nos últimos 30 dias.</p>';
-  return head("Relatórios","Estoque e movimentações da demonstração. Nenhum valor representa faturamento real.")+`<div class="kpis">${[["Produtos",inv.total],["Unidades em estoque",inv.units],["Estoque baixo (1–5)",inv.low],["Sem estoque",inv.empty]].map(([n,v])=>`<div class="kpi"><small>${n}</small><strong>${Number(v).toLocaleString("pt-BR")}</strong></div>`).join("")}</div><div class="admin-grid"><div class="admin-card"><div class="admin-card-head"><h2>Pedidos simulados · últimos 30 dias</h2></div><div class="admin-card-body">${chart}</div></div><div class="admin-card"><div class="admin-card-head"><h2>Estoque por categoria</h2></div>${table(["Categoria","Produtos","Unidades"],overview.categories.map(x=>`<tr><td>${esc(catName(x._id))}</td><td>${x.count}</td><td>${x.units}</td></tr>`))}</div><div class="admin-card"><div class="admin-card-head"><h2>Pedidos por status</h2></div>${table(["Status","Quantidade","Total simulado"],overview.orders.map(x=>`<tr><td>${esc(x._id)}</td><td>${x.count}</td><td>${money(x.total)}</td></tr>`))}</div><div class="admin-card"><div class="admin-card-head"><h2>Inscrições por status</h2></div>${table(["Status","Quantidade","Total simulado"],overview.enrollments.map(x=>`<tr><td>${esc(x._id)}</td><td>${x.count}</td><td>${money(x.total)}</td></tr>`))}</div></div>`;
+  return head("Relatórios","Estoque e movimentações da demonstração. Nenhum valor representa faturamento real.",'<div class="report-export"><a class="btn secondary" href="/api/admin/export/orders">Pedidos .xlsx</a><a class="btn secondary" href="/api/admin/export/enrollments">Inscrições .xlsx</a></div>')+`<div class="kpis">${[["Produtos",inv.total],["Unidades em estoque",inv.units],["Estoque baixo (1–5)",inv.low],["Sem estoque",inv.empty]].map(([n,v])=>`<div class="kpi"><small>${n}</small><strong>${Number(v).toLocaleString("pt-BR")}</strong></div>`).join("")}</div><div class="admin-grid"><div class="admin-card"><div class="admin-card-head"><h2>Pedidos simulados · últimos 30 dias</h2></div><div class="admin-card-body">${chart}</div></div><div class="admin-card"><div class="admin-card-head"><h2>Estoque por categoria</h2></div>${table(["Categoria","Produtos","Unidades"],overview.categories.map(x=>`<tr><td>${esc(catName(x._id))}</td><td>${x.count}</td><td>${x.units}</td></tr>`))}</div><div class="admin-card"><div class="admin-card-head"><h2>Pedidos por status</h2></div>${table(["Status","Quantidade","Total simulado"],overview.orders.map(x=>`<tr><td>${esc(x._id)}</td><td>${x.count}</td><td>${money(x.total)}</td></tr>`))}</div><div class="admin-card"><div class="admin-card-head"><h2>Inscrições por status</h2></div>${table(["Status","Quantidade","Total simulado"],overview.enrollments.map(x=>`<tr><td>${esc(x._id)}</td><td>${x.count}</td><td>${money(x.total)}</td></tr>`))}</div></div>`;
 }
 async function renderAudit(){
   $("adminView").innerHTML=head("Histórico administrativo","Registro das alterações de produtos, categorias, oficinas e status.")+'<div class="admin-card" id="auditArea" aria-live="polite">Carregando…</div>';
@@ -244,6 +245,19 @@ async function renderNotifications(){
     area.innerHTML='<p class="notice">'+(data.enabled?'Avisos de demonstração habilitados para clientes verificados que solicitarem o envio.':'Avisos desativados. Configure DEMO_EMAIL_NOTIFICATIONS=true no Render.')+'</p><div class="kpis">'+Object.entries(states).map(([k,v])=>'<div class="kpi"><small>'+esc(v)+'</small><strong>'+Number(counts[k]||0)+'</strong></div>').join("")+'</div>'+table(["Data","Tipo","Referência","Evento","Status","Tentativas"],data.rows.map(r=>'<tr><td>'+esc(new Date(r.createdAt).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</td><td>'+esc(labels[r.kind]||r.kind)+'</td><td>'+esc(r.ref.slice(0,8))+'</td><td>'+esc(events[r.event]||r.event)+'</td><td>'+badge(states[r.status]||r.status,r.status==="failed"?"off":"")+'</td><td>'+Number(r.attempts||0)+'</td></tr>'));
   }catch(e){area.textContent=e.message;}
 }
+async function renderSecurity(){
+  $("adminView").innerHTML=head("Segurança","Proteja o acesso administrativo com seu aplicativo autenticador.")+'<div class="admin-card integration-card" id="securityArea">Carregando…</div>';
+  const area=$("securityArea");
+  try{
+    const data=await api("admin/security");if(!area.isConnected)return;
+    if(data.enabled){area.innerHTML='<h2>Autenticação em dois fatores ativa</h2><p>Use o código do aplicativo ao entrar. Códigos de recuperação restantes: '+Number(data.remaining)+'.</p>';return;}
+    if(!data.configured){area.innerHTML='<h2>Configuração necessária</h2><p>Defina ADMIN_MFA_KEY no Render antes de ativar.</p>';return;}
+    area.innerHTML='<h2>Ativar segundo fator</h2><p>Use um aplicativo autenticador (TOTP). Guarde os códigos de recuperação fora do computador.</p><form class="form-grid" id="mfaSetup"><label>Senha atual<input name="password" type="password" autocomplete="current-password" minlength="12" required></label><button class="btn primary">Iniciar configuração</button></form>';
+    $("mfaSetup").onsubmit=async e=>{e.preventDefault();const btn=e.target.querySelector("button");btn.disabled=true;try{const result=await api("admin/security/setup",Object.fromEntries(new FormData(e.target)));area.innerHTML='<h2>Cadastre a chave manualmente no autenticador</h2><p>Tipo: baseado em tempo (TOTP). Não compartilhe esta chave.</p><code class="mfa-key">'+esc(result.secret)+'</code><form id="mfaConfirm" class="form-grid"><label>Código de 6 dígitos<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label><button class="btn primary">Ativar</button></form>';
+     $("mfaConfirm").onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector("button");b.disabled=true;try{const result=await api("admin/security/confirm",Object.fromEntries(new FormData(e.target)));area.innerHTML='<h2>Segundo fator ativado</h2><p>Guarde estes códigos de uso único agora. Eles não serão mostrados novamente.</p><pre class="mfa-key">'+esc(result.codes.join("\n"))+'</pre><button class="btn secondary" data-tab="security">Já guardei os códigos</button>';}catch(err){toast(err.message);b.disabled=false;}};
+    }catch(err){toast(err.message);btn.disabled=false;}};
+  }catch(e){area.textContent=e.message;}
+}
 function renderAdmin() {
   document
     .querySelectorAll("#adminNav button")
@@ -251,8 +265,11 @@ function renderAdmin() {
       b.classList.toggle("selected", b.dataset.tab === activeTab),
     );
   if (activeTab === "items") { renderInventory(); return; }
-  if (activeTab === "reports") { $("adminView").innerHTML=reports(); return; }
+  if (activeTab === "reports") { $("adminView").innerHTML=reports();
+    if(overview){const counts=[["orders","Pedidos",overview.orders],["enrollments","Inscrições",overview.enrollments]];const container=document.createElement("div");container.className="admin-card integration-card";container.innerHTML='<h2>Exportações adicionais</h2><p>Até 1.000 registros por arquivo, sem e-mails, telefones ou endereços.</p>'+counts.map(([kind,label,rows])=>{const n=Math.max(1,Math.ceil(rows.reduce((sum,r)=>sum+r.count,0)/1000));return '<form class="admin-toolbar" method="get" action="/api/admin/export/'+kind+'"><label>'+label+' — página (1 a '+n+') <input type="number" name="page" min="1" max="'+n+'" value="1" required></label><button class="btn secondary">Baixar Excel</button></form>';}).join("");$("adminView").append(container);}
+    return; }
   if (activeTab === "audit") { renderAudit(); return; }
+  if (activeTab === "security") { renderSecurity(); return; }
   if (activeTab === "notifications") { renderNotifications(); return; }
   if (activeTab === "integrations") { $("adminView").innerHTML=integrations(); return; }
   if (activeTab === "customers") {
