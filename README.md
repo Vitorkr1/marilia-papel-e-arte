@@ -36,3 +36,18 @@ Não armazenamos access/refresh token do Google. Execute `node --test google-aut
 - O painel mostra pedidos e inscrições de teste pendentes e consulta o contador a cada minuto enquanto visível. Não envia e-mail, WhatsApp ou notificações push. Cancelamentos são finais e devolvem a vaga/estoque local uma única vez.
 - A integração comercial permanece isolada da demo; não ative venda real antes da confirmação da Velo, da configuração de pagamentos, fretes e revisão de segurança.
 - Testes unitários/HTTP: `node --test account.test.js integrations/*.test.mjs`.
+
+
+### Recuperação de senha e proteção de tentativas
+
+A recuperação de senha é opcional e exclusiva de clientes com senha local. Configure
+`RESEND_API_KEY` (permissão de envio) e `RECOVERY_FROM` (remetente de domínio
+verificado) no ambiente seguro do Render. Sem essas variáveis a opção fica oculta.
+Não coloque chaves no Git. O link tem validade de 20 minutos; o servidor guarda
+apenas seu hash, aplica limite por endereço e invalida as sessões após a redefinição.
+Contas administrativas e Google sem senha não entram nesse fluxo. Testar entrega
+de e-mail e redefinição em conta de homologação antes de ativar publicamente.
+
+Pedidos e inscrições de demonstração agora enviam UUID por tentativa. O MongoDB
+impede duplicação da mesma referência por cliente e rejeita reutilização com dados
+diferentes. O catálogo, frete, pagamento e a sincronização oficial não foram ativados.
