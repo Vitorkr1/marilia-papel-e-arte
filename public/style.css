@@ -2004,3 +2004,14 @@ body:not(.admin-page) header { box-shadow:0 4px 18px #102c5910; }
 @media(prefers-reduced-motion:reduce){.storefront .product,.storefront .category{transition:none}.storefront .product:hover,.storefront .category:hover{transform:none}}
 .storefront .search button .search-glyph{border-color:white}.storefront .search button .search-glyph:after{background:white}
 @media(max-width:360px){.storefront .hero-copy{padding-left:12px}.storefront .hero h1{font-size:29px}.storefront .product .btn{font-size:10px}.storefront .header-inner{gap:7px}.storefront .actions{gap:6px}}
+.delivery-address{min-width:0;border:1px solid #dfe5ef;border-radius:12px;padding:14px;display:grid;gap:10px}
+.delivery-address[hidden]{display:none!important}
+.delivery-address legend{font-weight:750;color:#152a58;padding:0 6px}
+.delivery-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px}
+.delivery-summary{display:grid;gap:10px;border:1px solid #dfe5ef;background:#f7f9fc;padding:14px;border-radius:12px;margin:14px 0;font-size:14px;overflow-wrap:anywhere}
+.delivery-summary h3{color:#152a58;margin:0}
+.delivery-summary p{margin:0}
+.delivery-summary .btn{justify-self:start}
+.delivery-actions{display:flex;gap:8px;flex-wrap:wrap}
+.delivery-summary textarea{width:100%;min-height:110px}
+@media(max-width:430px){.delivery-fields{grid-template-columns:1fr}.delivery-actions .btn{width:100%}}

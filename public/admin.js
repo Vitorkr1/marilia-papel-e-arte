@@ -4,6 +4,7 @@ const labels = {
   cats: "Categorias",
   courses: "Oficinas",
   orders: "Pedidos",
+  deliveries: "Entregas",
   enrollments: "Inscrições",
   customers: "Clientes",
   reports: "Relatórios",
@@ -240,9 +241,9 @@ async function renderNotifications(){
   try{
     const data=await api("admin/notifications");if(!area.isConnected||activeTab!=="notifications")return;
     const states={pending:"Na fila",processing:"Em processamento",accepted:"Aceito pelo provedor",failed:"Falhou",skipped:"Limite de envio"};
-    const events={received:"Registro recebido",preparing:"Em preparação",completed:"Concluído",confirmed:"Confirmada",cancelled:"Cancelamento"};
+    const events={received:"Registro recebido",preparing:"Em preparação",completed:"Concluído",confirmed:"Confirmada",cancelled:"Cancelamento",delivery_quote:"Cotação de frete",delivery_accepted:"Frete aceito",delivery_declined:"Frete recusado",delivery_requested:"Uber solicitado (teste)",delivery_delivered:"Entrega concluída (teste)"};
     const counts=Object.fromEntries(data.counts.map(x=>[x._id,x.count]));
-    area.innerHTML='<p class="notice">'+(data.enabled?'Avisos de demonstração habilitados para clientes verificados que solicitarem o envio.':'Avisos desativados. Configure DEMO_EMAIL_NOTIFICATIONS=true no Render.')+'</p><div class="kpis">'+Object.entries(states).map(([k,v])=>'<div class="kpi"><small>'+esc(v)+'</small><strong>'+Number(counts[k]||0)+'</strong></div>').join("")+'</div>'+table(["Data","Tipo","Referência","Evento","Status","Tentativas"],data.rows.map(r=>'<tr><td>'+esc(new Date(r.createdAt).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</td><td>'+esc(labels[r.kind]||r.kind)+'</td><td>'+esc(r.ref.slice(0,8))+'</td><td>'+esc(events[r.event]||r.event)+'</td><td>'+badge(states[r.status]||r.status,r.status==="failed"?"off":"")+'</td><td>'+Number(r.attempts||0)+'</td></tr>'));
+    area.innerHTML='<p class="notice">'+(data.enabled?'Avisos de demonstração habilitados para clientes verificados que solicitarem o envio.':'Avisos desativados. Configure DEMO_EMAIL_NOTIFICATIONS=true no Render.')+'</p><div class="kpis">'+Object.entries(states).map(([k,v])=>'<div class="kpi"><small>'+esc(v)+'</small><strong>'+Number(counts[k]||0)+'</strong></div>').join("")+'</div>'+table(["Data","Tipo","Referência","Evento","Status","Tentativas"],data.rows.map(r=>'<tr><td>'+esc(new Date(r.createdAt).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</td><td>'+esc(r.kind==="delivery"?"Entrega":labels[r.kind]||r.kind)+'</td><td>'+esc(r.ref.slice(0,8))+'</td><td>'+esc(events[r.event]||r.event)+'</td><td>'+badge(states[r.status]||r.status,r.status==="failed"?"off":"")+'</td><td>'+Number(r.attempts||0)+'</td></tr>'));
   }catch(e){area.textContent=e.message;}
 }
 async function renderSecurity(){
@@ -258,12 +259,25 @@ async function renderSecurity(){
     }catch(err){toast(err.message);btn.disabled=false;}};
   }catch(e){area.textContent=e.message;}
 }
+async function renderDeliveries(){
+  $("adminView").innerHTML=head("Entregas via Uber","Cotação manual, aceite do cliente e acompanhamento de testes. Nenhuma solicitação é enviada à Uber.")+'<div class="admin-card integration-card" id="pickupArea">Carregando endereço de retirada…</div><div class="admin-card" id="deliveryArea"></div>';
+  const pickupArea=$("pickupArea"),area=$("deliveryArea");
+  const orders=db.orders.filter(o=>o.shipping?.method==="uber-manual");
+  const pages=Math.max(1,Math.ceil(orders.length/25));tablePage=Math.min(tablePage,pages);
+  area.innerHTML='<div class="admin-card-head"><h2>Pedidos com entrega</h2><span>'+orders.length+' registro(s)</span></div>'+table(["Pedido","Cliente","Frete","Andamento","Ações"],orders.slice((tablePage-1)*25,tablePage*25).map(o=>'<tr><td>'+esc(o.id.slice(0,8))+'<br><small>'+formatDate(o.created)+'</small></td><td>'+esc(o.name)+'</td><td>'+shippingMoney(o.shipping)+'</td><td>'+badge(o.status==="Cancelado"?"Cancelado":shippingLabel(o.shipping.stage),o.status==="Cancelado"?"off":"")+'</td><td><button class="small-action" data-record="orders" data-id="'+esc(o.id)+'">Gerenciar</button></td></tr>'))+pager(tablePage,pages,orders.length);
+  try{
+    const config=await api("admin/delivery-settings");if(!pickupArea.isConnected)return;
+    pickupArea.innerHTML='<h2>Endereço de retirada</h2><p>Cadastre o endereço completo e confirmado da loja. Durante a demonstração, não solicite entregas reais.</p><form id="pickupForm" class="form-grid"><label>Endereço<input name="pickup" maxlength="500" minlength="10" value="'+esc(config.pickup)+'" placeholder="Rua, número, bairro, cidade, UF e CEP" required></label><button class="btn primary">Salvar endereço de retirada</button></form>';
+    $("pickupForm").onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector("button");b.disabled=true;try{await api("admin/delivery-settings",Object.fromEntries(new FormData(e.target)));toast("Endereço salvo.");}catch(err){toast(err.message);}finally{b.disabled=false;}};
+  }catch(e){pickupArea.textContent=e.message;}
+}
 function renderAdmin() {
   document
     .querySelectorAll("#adminNav button")
     .forEach((b) =>
       b.classList.toggle("selected", b.dataset.tab === activeTab),
     );
+  if (activeTab === "deliveries") {renderDeliveries();return;}
   if (activeTab === "items") { renderInventory(); return; }
   if (activeTab === "reports") { $("adminView").innerHTML=reports();
     if(overview){const counts=[["orders","Pedidos",overview.orders],["enrollments","Inscrições",overview.enrollments]];const container=document.createElement("div");container.className="admin-card integration-card";container.innerHTML='<h2>Exportações adicionais</h2><p>Até 1.000 registros por arquivo, sem e-mails, telefones ou endereços.</p>'+counts.map(([kind,label,rows])=>{const n=Math.max(1,Math.ceil(rows.reduce((sum,r)=>sum+r.count,0)/1000));return '<form class="admin-toolbar" method="get" action="/api/admin/export/'+kind+'"><label>'+label+' — página (1 a '+n+') <input type="number" name="page" min="1" max="'+n+'" value="1" required></label><button class="btn secondary">Baixar Excel</button></form>';}).join("");$("adminView").append(container);}
@@ -457,6 +471,28 @@ function deleteRecord(t, id) {
     toast("Cadastro excluído"); } catch(e){toast(e.message);} finally{btn.disabled=false;}
   };
 }
+async function renderDeliveryDetail(o){
+  const s=o.shipping, active=["Simulado","Em preparação"].includes(o.status);
+  const section=document.createElement("section");section.className="delivery-summary";
+  section.innerHTML='<h3>Entrega via Uber Envios</h3><p><b>'+esc(o.status==="Cancelado"?"Cancelado":shippingLabel(s.stage))+'</b></p><p><b>Destino:</b> '+esc(shippingDestination(s.destination))+'</p><p><b>Retirada:</b> <span id="deliveryPickup">'+esc(s.pickup||"Consultando configuração…")+'</span></p><p><b>Produtos:</b> '+money(o.total)+' · <b>Frete:</b> '+shippingMoney(s)+(Number.isInteger(s.feeCents)?' · <b>Total simulado:</b> '+shippingTotal(o):'')+'</p><details><summary>Histórico da entrega</summary><ol class="history-timeline">'+s.history.map(h=>'<li>'+esc(shippingLabel(h.stage))+(Number.isInteger(h.feeCents)?' · '+money(h.feeCents/100):'')+' · '+esc(new Date(h.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</li>').join("")+'</ol></details><p class="notice">Demonstração: consulte o preço manualmente. Não há comunicação automática com a Uber nem cobrança.</p><button class="btn secondary" id="copyDelivery">Copiar dados da entrega</button>'+ (active&&["awaiting_quote","awaiting_customer","declined"].includes(s.stage)?'<form id="quoteDelivery" class="form-grid"><label>Frete de teste (R$)<input name="fee" type="number" min="0" max="1000" step="0.01" required value="'+(Number.isInteger(s.feeCents)?s.feeCents/100:"")+'"></label><button class="btn primary">Registrar cotação</button></form>':'')+(active&&s.stage==="accepted"&&o.status==="Em preparação"?'<button class="btn primary" id="requestDelivery">Registrar Uber solicitado (teste)</button>':'')+(active&&s.stage==="accepted"&&o.status==="Simulado"?'<p>Marque o pedido como Em preparação para registrar a solicitação simulada.</p>':'')+(active&&s.stage==="requested"?'<button class="btn primary" id="completeDelivery">Registrar entrega concluída (teste)</button>':'');
+  $("statusForm").before(section);
+  let pickup=s.pickup||"";
+  if(!pickup){try{const config=await api("admin/delivery-settings");if(!section.isConnected)return;pickup=config.pickup;}catch(e){if(!section.isConnected)return;}}
+  if(!section.isConnected)return;
+  $("deliveryPickup").textContent=pickup||"Configure em Entregas.";
+  $("copyDelivery").onclick=async()=>{
+    const message="[DEMONSTRAÇÃO — NÃO SOLICITAR UBER REAL]\nPedido: "+o.id+"\nProdutos: "+(o.products||[]).join("; ")+"\nRetirada: "+(pickup||"Endereço ainda não definido")+"\nDestino: "+shippingDestination(s.destination)+"\nFrete: "+shippingMoney(s);
+    try{await navigator.clipboard.writeText(message);toast("Dados copiados. Não compartilhe dados pessoais fora do atendimento.");}catch{const box=document.createElement("textarea");box.readOnly=true;box.value=message;section.append(box);box.select();}
+  };
+  const update=async(action,button,feeCents)=>{
+    if(button.disabled)return;button.disabled=true;
+    try{await api("admin/delivery",{id:o.id,revision:s.revision,action,...(feeCents!==undefined?{feeCents}:{})});await loadStore(true);overview=await api("admin/overview");$("adminModal").close();renderAdmin();toast("Entrega atualizada.");}
+    catch(e){toast(e.message);}finally{button.disabled=false;}
+  };
+  if($("quoteDelivery"))$("quoteDelivery").onsubmit=e=>{e.preventDefault();const value=Math.round(Number(new FormData(e.target).get("fee"))*100);if(!Number.isSafeInteger(value)||value<0||value>100000)return toast("Valor inválido.");update("quote",e.target.querySelector("button"),value);};
+  if($("requestDelivery"))$("requestDelivery").onclick=e=>update("request",e.target);
+  if($("completeDelivery"))$("completeDelivery").onclick=e=>update("deliver",e.target);
+}
 function record(t, id) {
   let x = db[t].find((i) => String(i.id) === String(id));
   if (!x) return;
@@ -466,12 +502,14 @@ function record(t, id) {
       : ["Simulada", "Confirmada", "Cancelada"];
   const transitions = order ? {"Simulado":["Em preparação","Cancelado"],"Em preparação":["Concluído","Cancelado"]} : {"Simulada":["Confirmada","Cancelada"],"Confirmada":["Cancelada"]};
   opts = transitions[x.status] || [];
+  if(order&&x.shipping&&x.shipping.stage!=="delivered")opts=opts.filter(v=>v!=="Concluído");
+  if(order&&["requested","delivered"].includes(x.shipping?.stage))opts=opts.filter(v=>v!=="Cancelado");
   let canceled = !opts.length;
   modal(
     order ? "Detalhes do pedido" : "Detalhes da inscrição",
     `<div class="detail-list"><div><b>${esc(x.id)}</b><br>${esc(x.name)} · ${formatDate(x.created)}</div><div><b>${order ? "Produtos" : "Oficina"}</b><br>${order ? (x.products || []).map(esc).join("<br>") : esc(x.course)}</div><div><b>Histórico de andamento</b><br>${(x.statusHistory?.length ? x.statusHistory : [{status:x.status,at:x.updated||x.created}]).map(v=>esc(v.status)+" · "+esc(new Date(v.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))).join("<br>")}</div><div><b>Avisos por e-mail</b><br>${x.notifyDemo?"Solicitados":"Não solicitados"}</div><div><b>Pagamento simulado</b><br>${esc(x.payment)} · ${money(x.total)}${order ? "<br>" + esc(x.delivery) : ""}</div>${order && x.contact ? "<div><b>Contato fictício</b><br>" + esc(x.contact) + "</div>" : ""}</div><form class="form-grid" id="statusForm" style="margin-top:15px">${
       canceled
-        ? "<p>Registro encerrado.</p>"
+        ? "<p>"+(x.shipping&&["Simulado","Em preparação"].includes(x.status)?"Conclua a entrega antes de encerrar o pedido.":"Registro encerrado.")+"</p>"
         : selectField(
             "Status",
             "status",
@@ -480,6 +518,7 @@ function record(t, id) {
           )
     }<div class="form-footer"><button type="button" class="btn secondary" data-close-admin>Fechar</button>${canceled ? "" : '<button class="btn primary">Salvar status</button>'}</div></form>`,
   );
+  if(order && x.shipping) renderDeliveryDetail(x);
   $("statusForm").onsubmit = async (e) => {
     e.preventDefault();
     if (canceled) return;

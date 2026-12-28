@@ -18,6 +18,7 @@ import { fingerprint, previousRequest } from "./request-id.js";
 import { notificationSender, queueNotice, startNotificationWorker, registerNotificationAdmin } from "./notifications.js";
 import { registerRecovery } from "./recovery.js";
 import { registerCatalog } from "./catalog.js";
+import { UBER_DELIVERY,destinationSchema,formatDestination,initialShipping,registerDelivery } from "./delivery.js";
 import { registerMfa, verifyFactor } from "./mfa.js";
 import { registerReports, registerSeo } from "./production-tools.js";
 import { registerManagement } from "./management.js";
@@ -361,7 +362,8 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
       );
       if (!result.modifiedCount)
         fail("Os dados mudaram. Atualize a página para conferir.", 409);
-      await fn(payload, o, req.user, requestId ? { requestId, requestFingerprint: fingerprint(payload) } : {});
+      const resultBody=await fn(payload, o, req.user, requestId ? { requestId, requestFingerprint: fingerprint(payload) } : {});
+      if(resultBody) response={...response,...resultBody};
     });
     res.json(response);
   };
@@ -375,6 +377,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
   });
   const noticeConsent = (u,b) => Boolean(notifications && b.notifyDemo && u.role==="customer" && (u.googleSub||u.emailVerifiedAt));
   const notify = async (kind,record,o) => { if(notifications && record.notifyDemo) await queueNotice(col,kind,record,origin,o); };
+  registerDelivery(app,{col,tx,auth,admin,limit,fail,notify});
   app.post(
     "/api/orders",
     auth, limit(12),
@@ -383,7 +386,8 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
         .strictObject({
           lines: cart,
           payment,
-          delivery: z.enum(["Retirar na loja", "Entrega (a combinar)"]),
+          delivery: z.enum(["Retirar na loja", "Entrega (a combinar)", UBER_DELIVERY]),
+          destination:destinationSchema.optional(),
           contact: z.string().max(60),
           address: z.string().max(250),
           notifyDemo:z.boolean().optional(),
@@ -394,6 +398,8 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
         (b.delivery.startsWith("Entrega") && !b.address.trim())
       )
         fail("Confira os itens e o endereço");
+      if(b.delivery===UBER_DELIVERY && !b.destination) fail("Preencha o endereço completo para a entrega.");
+      if(b.delivery!==UBER_DELIVERY && b.destination) fail("Endereço estruturado incompatível com a modalidade.");
       const lines = [];
       for (const l of b.lines) {
         const p = await col("items").findOneAndUpdate(
@@ -406,10 +412,12 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
       }
       const total =
         lines.reduce((s, l) => s + Math.round(l.price * 100) * l.qty, 0) / 100;
+      const {destination,...orderInput}=b;
       const order = {
           ...record(u, b.payment),
           ...reference,
-          ...b,
+          ...orderInput,
+          ...(b.delivery===UBER_DELIVERY?{address:formatDestination(destination),shipping:initialShipping(destination)}:{}),
           lines,
           total,
           products: lines.map((l) => l.name + " × " + l.qty),
@@ -420,6 +428,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
       await col("orders").insertOne(order,o);
       await notify("orders",order,o);
       await col("users").updateOne({ _id: u._id }, { $set: { cart: [] } }, o);
+      return {id:order.id};
     }, "orders"),
   );
   app.post(
@@ -488,7 +497,9 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
           !nextStatuses(k, old.status).includes(status)
         )
           fail("Status inválido");
+        if(order && old.shipping && status==="Concluído" && old.shipping.stage!=="delivered") fail("Registre a entrega simulada antes de concluir o pedido.",409);
         const cancel = status === choices.at(-1);
+        if(order && cancel && ["requested","delivered"].includes(old.shipping?.stage)) fail("Entrega já solicitada no teste. Não é possível cancelar pelo fluxo comum.",409);
         if (cancel && order)
           for (const l of old.lines)
             await col("items").updateOne(

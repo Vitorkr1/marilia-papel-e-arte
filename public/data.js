@@ -67,3 +67,11 @@ function toast(msg) {
   clearTimeout(timer);
   timer = setTimeout(() => (el.hidden = true), 3000);
 }
+
+// Entregas manuais: rótulos compartilhados pelo cliente e painel.
+const shippingLabels={awaiting_quote:"Aguardando cotação",awaiting_customer:"Aguardando aceite do cliente",accepted:"Frete aceito",declined:"Frete recusado",requested:"Uber solicitado (teste)",delivered:"Entrega concluída (teste)"};
+const shippingLabel=s=>shippingLabels[s]||"Não informado";
+const shippingMoney=s=>Number.isInteger(s?.feeCents)?money(s.feeCents/100):"A combinar";
+const shippingTotal=o=>money(Math.round(o.total*100)/100+(o.shipping?.feeCents||0)/100);
+const shippingDestination=d=>d?[d.street+", "+d.number,d.complement,d.district,d.city+" - "+d.state,"CEP "+d.cep?.replace(/^(\d{5})(\d{3})$/,"$1-$2"),d.reference&&"Referência: "+d.reference].filter(Boolean).join(" · "):"Endereço não informado";
+const deliveryWhatsApp=id=>"https://wa.me/5581981552075?text="+encodeURIComponent("[DEMONSTRAÇÃO] Olá! Registrei o pedido de teste #"+id+". Consulte a cotação no painel da loja. Não solicitar uma entrega real.");
