@@ -18,6 +18,8 @@ import { fingerprint, previousRequest } from "./request-id.js";
 import { notificationSender, queueNotice, startNotificationWorker, registerNotificationAdmin } from "./notifications.js";
 import { registerRecovery } from "./recovery.js";
 import { registerCatalog } from "./catalog.js";
+import { registerMfa, verifyFactor } from "./mfa.js";
+import { registerReports, registerSeo } from "./production-tools.js";
 import { registerManagement } from "./management.js";
 import { registerAccountRoutes, nextStatuses } from "./account.js";
 import { privacyEvents, privacyHandler } from "./integrations/nuvemshop-privacy.mjs";
@@ -117,6 +119,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
     }),
     cookieParser(),
   );
+  registerSeo(app,origin);
   const limit = (n) =>
     rateLimit({
       windowMs: 600000,
@@ -139,7 +142,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
       (req.get("origin") !== origin || !req.is("application/json"))
     )
       fail("Origem ou formato inválido", 403);
-    if (req.cookies[cookie]) {
+    if (typeof req.cookies[cookie]==="string" && req.cookies[cookie].length<=128) {
       req.sid = hash(req.cookies[cookie]);
       const s = await col("sessions").findOne({
         _id: req.sid,
@@ -148,8 +151,9 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
       if (s)
         req.user = await col("users").findOne(
           { _id: s.uid },
-          { projection: { name: 1, email: 1, role: 1, cart: 1, googleSub: 1, emailVerifiedAt:1, hasPassword: { $eq: [{ $type: "$digest" }, "string"] } } },
+          { projection: { name: 1, email: 1, role: 1, cart: 1, googleSub: 1, emailVerifiedAt:1, mfaEnabled:{$eq:[{$type:"$mfa"},"object"]}, hasPassword: { $eq: [{ $type: "$digest" }, "string"] } } },
         );
+      if(req.user?.mfaEnabled && !s?.mfaVerified) req.user=null;
     }
     next();
   });
@@ -163,6 +167,9 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
   const recoveryEnabled = registerRecovery(app,{col,tx,derive,origin,limit,fail});
   registerCatalog(app,{col,admin,limit,fail});
   registerManagement(app,{col,admin,limit});
+  registerMfa(app,{col,tx,admin,limit,derive,fail});
+  registerReports(app,{col,admin,limit});
+
   registerNotificationAdmin(app,{col,admin,limit,enabled:notifications});
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
     req.user?.role === "admin" ? next() : res.redirect("/?entrar=1"),
@@ -174,6 +181,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
     await col("sessions").insertOne({
       _id: hash(token),
       uid: user._id,
+      ...(user.mfa ? {mfaVerified:true}:{}),
       expires: new Date(Date.now() + maxAge),
     });
     res
@@ -202,11 +210,12 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
     await session(req, res, { _id: result.insertedId });
   });
   app.post("/api/login", limit(12), async (req, res) => {
-    const input = z.strictObject({ email, password }).parse(req.body),
+    const input = z.strictObject({ email, password, code:z.string().trim().max(24).optional() }).parse(req.body),
       u = await col("users").findOne({ email: input.email });
     const digest = await derive(input.password, u?.salt || "invalid");
     if (!u?.digest || !/^[a-f0-9]{128}$/.test(u.digest) || !timingSafeEqual(digest, Buffer.from(u.digest, "hex")))
       fail("E-mail ou senha inválidos", 401);
+    if(u.role==="admin" && u.mfa) await verifyFactor(col,u,input.code,fail);
     await session(req, res, u);
   });
   app.post("/api/auth/google/start", limit(12), async (req, res) => {
@@ -447,7 +456,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
   );
   app.post(
     "/api/admin",
-    admin,
+    admin, limit(60),
     change(async (body, o, u) => {
       const {
         kind: k,
