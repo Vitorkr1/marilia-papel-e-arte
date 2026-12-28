@@ -64,7 +64,7 @@ export function makeRecovery({ col, tx, derive, origin, send, now = Date.now, lo
       updated = false;
       const reset = await col("passwordResets").findOneAndDelete({ _id: candidate._id, tokenHash, expires: { $gt: new Date(now()) } }, o);
       if (!reset) return;
-      const result = await col("users").updateOne({ _id: reset._id, role: "customer", digest: reset.previousDigest }, { $set: { salt, digest: nextDigest } }, o);
+      const result = await col("users").updateOne({ _id: reset._id, role: "customer", digest: reset.previousDigest }, { $set: { salt, digest: nextDigest, emailVerifiedAt:new Date(now()) } }, o);
       if (!result.modifiedCount) return;
       await col("sessions").deleteMany({ uid: reset._id }, o);
       await col("oauthFlows").deleteMany({ uid: reset._id }, o);
