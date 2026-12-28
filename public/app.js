@@ -155,7 +155,7 @@ function renderCart() {
         .join("")
     : '<div class="cart-empty"><div class="empty-bag" aria-hidden="true"><span class="outline-icon bag-icon"></span></div><h3>Sua sacola está vazia</h3><p>Que tal descobrir algo novo na nossa loja?</p><button class="btn secondary" data-close>Continuar comprando</button></div>';
   $("cartBottom").innerHTML = list.length
-    ? `<div class="summary-line"><span>Subtotal</span><span>${money(cartTotal())}</span></div><div class="summary-line"><span>Entrega</span><span>Calculada futuramente</span></div><div class="total"><span>Total dos produtos</span><span>${money(cartTotal())}</span></div><button class="btn primary" id="checkout">Finalizar compra</button><button class="btn whatsapp-btn" id="whatsapp">Pedido pelo WhatsApp</button><button class="text-btn continue" data-close>Continuar comprando</button><small class="cart-safe">Ambiente de demonstração · sem cobranças reais</small>`
+    ? `<div class="summary-line"><span>Subtotal</span><span>${money(cartTotal())}</span></div><div class="summary-line"><span>Entrega</span><span>A combinar com a loja</span></div><div class="total"><span>Total dos produtos</span><span>${money(cartTotal())}</span></div><button class="btn primary" id="checkout">Finalizar compra</button><button class="btn whatsapp-btn" id="whatsapp">Pedido pelo WhatsApp</button><button class="text-btn continue" data-close>Continuar comprando</button><small class="cart-safe">Ambiente de demonstração · sem cobranças reais</small>`
     : "";
 }
 function openCart() {
@@ -254,12 +254,11 @@ function checkout() {
       )
       .join(
         "",
-      )}<div class="total"><span>Total dos produtos</span><span>${money(total)}</span></div></div><h3>Dados do cliente</h3><b>${esc(db.user.name)}</b><label>Contato (opcional)<input name="contact" placeholder="Telefone"></label><h3>Recebimento</h3><label>Modalidade<select name="delivery" id="delivery"><option>Retirar na loja</option><option>Entrega (a combinar)</option></select></label><label id="addressLabel" hidden>Endereço<input name="address" placeholder="Endereço de exemplo"></label><h3>Forma de pagamento</h3><label>Pagamento<select name="payment"><option>Pix</option><option>Cartão de crédito</option></select></label>${noticeChoice()}<button class="btn primary">Simular pedido · ${money(total)}</button></form>`,
+      )}<div class="total"><span>Total dos produtos</span><span>${money(total)}</span></div></div><h3>Dados do cliente</h3><b>${esc(db.user.name)}</b><label>Contato (opcional)<input name="contact" placeholder="Telefone fictício" maxlength="60"></label><h3>Recebimento</h3><label>Modalidade<select name="delivery" id="delivery"><option>Retirar na loja</option><option value="Uber Envios (a combinar)">Entrega via Uber Envios</option></select></label><fieldset id="addressLabel" class="delivery-address" hidden disabled><legend>Endereço de entrega (dados fictícios)</legend><p class="muted">A loja consultará o preço e você poderá aceitar ou recusar o frete. Não ocorre cobrança nem solicitação de Uber nesta demonstração.</p><div class="delivery-fields"><label>CEP<input name="cep" autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{5}-?[0-9]{3}" placeholder="00000-000" required maxlength="9"></label><label>Número<input name="number" autocomplete="address-line2" required maxlength="20"></label></div><label>Rua / avenida<input name="street" autocomplete="address-line1" required maxlength="120"></label><label>Complemento (opcional)<input name="complement" maxlength="120"></label><label>Bairro<input name="district" autocomplete="address-level3" required maxlength="80"></label><div class="delivery-fields"><label>Cidade<input name="city" autocomplete="address-level2" required maxlength="80"></label><label>UF<select name="state" required><option value="">Selecione</option>${"AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ").map(uf=>'<option>'+uf+'</option>').join("")}</select></label></div><label>Referência (opcional)<input name="reference" maxlength="120"></label><small>O endereço fica disponível à loja para a cotação e não é enviado automaticamente à Uber.</small></fieldset><h3>Forma de pagamento</h3><label>Pagamento<select name="payment"><option>Pix</option><option>Cartão de crédito</option></select></label>${noticeChoice()}<button class="btn primary">Simular pedido · ${money(total)}</button></form>`,
   );
   $("delivery").onchange = () => {
     $("addressLabel").hidden = $("delivery").selectedIndex === 0;
-    $("addressLabel").querySelector("input").required =
-      !$("addressLabel").hidden;
+    $("addressLabel").disabled = $("addressLabel").hidden;
   };
   const orderReference = requestReference();
   $("orderForm").onsubmit = async (e) => {
@@ -269,19 +268,23 @@ function checkout() {
     try {
     let f = new FormData(e.target);
     await pending;
-    await api("orders", orderReference({
+    const delivery=f.get("delivery");
+    const destination=delivery.startsWith("Uber")?Object.fromEntries(["cep","street","number","district","city","state","complement","reference"].map(key=>[key,String(f.get(key)||"")])):null;
+    const result=await api("orders", orderReference({
       lines: cartLines(),
       contact: f.get("contact"),
-      address: f.get("address"),
+      address: "",
+      ...(destination?{destination}:{}),
       payment: f.get("payment"),
-      delivery: f.get("delivery"),
+      delivery,
       notifyDemo:f.get("notifyDemo")==="yes",
     }));
     cart = {};
     openModal(
       "Pedido registrado",
-      '<p>Consulte o pedido em Minha conta. O pagamento é simulado.</p><button class="btn primary" data-dismiss>Continuar comprando</button>',
+      destination&&result.id ? '<div class="notice">Pedido de teste registrado. A loja poderá consultar o frete; acompanhe e aceite a cotação em Minha conta. Nenhuma cobrança ou Uber solicitado.</div><a class="btn primary" href="'+deliveryWhatsApp(result.id)+'" target="_blank" rel="noopener noreferrer">Avisar a loja pelo WhatsApp (opcional)</a><p><small>A mensagem contém apenas a referência. Você decide se deseja enviá-la.</small></p><button class="btn secondary" id="viewDeliveryOrder">Acompanhar pedido</button>' : '<p>Consulte o pedido em Minha conta. O pagamento é simulado.</p><button class="btn primary" data-dismiss>Continuar comprando</button>',
     );
+    if($("viewDeliveryOrder"))$("viewDeliveryOrder").onclick=()=>{$("modal").close();showView("pedidos");};
     try { await loadStore(); await render(); } catch { toast("Pedido registrado. Atualize a página para conferir."); }
     } catch(err) { toast(err.message); } finally { submit.disabled=false; }
   };
@@ -443,12 +446,19 @@ async function accountView() {
   if (selected !== activeAccountTab || $("conta").hidden) return;
   if (!db.user) { return accountView(); }
   const timeline = o => (o.statusHistory?.length ? o.statusHistory : [{status:o.status,at:o.updated||o.created}]).map(x=>'<li><strong>'+esc(x.status)+'</strong> · '+esc(new Date(x.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</li>').join("");
-  const historyRows = (rows, isOrder) => rows.map(o => `<details class="history-card"><summary><span><strong>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)}</strong><small>${formatDate(o.created)}</small></span><span><strong>${money(o.total)}</strong><small class="history-status">${esc(o.status)}</small></span></summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}${!isOrder&&o.courseDate ? "<p>Turma: "+esc(o.courseDate)+"</p>" : ""}<h4>Histórico de andamento</h4><ol class="history-timeline">${timeline(o)}</ol><p>${o.notifyDemo?"Avisos por e-mail solicitados · sujeitos ao envio":"Sem avisos por e-mail"}</p><p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || '<div class="account-empty"><h3>Nenhum registro por enquanto</h3><p>Seus registros aparecerão aqui.</p><a href="'+(isOrder?'#produtos':'#oficinas')+'" class="btn secondary">'+(isOrder?'Explorar produtos':'Conhecer oficinas')+'</a></div>';
+  const deliveryDetail=o=>o.shipping?'<div class="delivery-summary"><b>Entrega via Uber Envios · demonstração</b><p>'+esc(o.status==="Cancelado"?"Pedido cancelado":shippingLabel(o.shipping.stage))+'</p><p>Destino: '+esc(shippingDestination(o.shipping.destination))+'</p><p>Frete: <strong>'+shippingMoney(o.shipping)+'</strong>'+(Number.isInteger(o.shipping.feeCents)?' · Produtos + frete: '+shippingTotal(o):'')+'</p>'+ (o.shipping.stage==="awaiting_customer"&&o.status!=="Cancelado"?'<div class="delivery-actions"><button class="btn primary" data-delivery-action="accept" data-id="'+esc(o.id)+'">Aceitar frete de teste</button><button class="btn secondary" data-delivery-action="decline" data-id="'+esc(o.id)+'">Recusar frete</button></div>':'')+'<p><small>Nenhuma entrega real solicitada pelo sistema.</small></p></div>':'';
+  const historyRows = (rows, isOrder) => rows.map(o => `<details class="history-card"><summary><span><strong>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)}</strong><small>${formatDate(o.created)}</small></span><span><strong>${money(o.total)}</strong><small class="history-status">${esc(o.status)}</small></span></summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}${isOrder?deliveryDetail(o):""}${!isOrder&&o.courseDate ? "<p>Turma: "+esc(o.courseDate)+"</p>" : ""}<h4>Histórico de andamento</h4><ol class="history-timeline">${timeline(o)}</ol><p>${o.notifyDemo?"Avisos por e-mail solicitados · sujeitos ao envio":"Sem avisos por e-mail"}</p><p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || '<div class="account-empty"><h3>Nenhum registro por enquanto</h3><p>Seus registros aparecerão aqui.</p><a href="'+(isOrder?'#produtos':'#oficinas')+'" class="btn secondary">'+(isOrder?'Explorar produtos':'Conhecer oficinas')+'</a></div>';
   const tabs = [["conta","Visão geral"],["pedidos","Meus pedidos"],["inscricoes","Minhas inscrições"],["seguranca","Dados e segurança"]];
   const security = `<h2>Dados e segurança</h2><div class="account-data"><b>Nome completo</b><span>${esc(db.user.name)}</span><b>E-mail</b><span>${esc(db.user.email)} · ${db.user.emailVerified?"Verificado":"Não verificado"}</span></div><div class="account-actions"><button id="editProfile" class="btn secondary">Editar nome</button><button id="revokeSessions" class="btn secondary">Encerrar outras sessões</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details>`;
   const content = selected === "pedidos" ? '<h2>Meus pedidos</h2>'+historyRows(db.orders,true) : selected === "inscricoes" ? '<h2>Minhas inscrições</h2>'+historyRows(db.enrollments,false) : selected === "seguranca" ? security : `<h2>Olá, ${esc(db.user.name.split(" ")[0])}!</h2><div class="account-stats"><a href="#pedidos"><strong>${db.orders.length}</strong><span>Meus pedidos →</span></a><a href="#inscricoes"><strong>${db.enrollments.length}</strong><span>Minhas inscrições →</span></a><a href="#seguranca"><strong>Perfil</strong><span>Dados e segurança →</span></a></div><h3>Pedidos recentes</h3>${historyRows(db.orders.slice(0,3),true)}`;
   panel.innerHTML = `<h1>Minha conta</h1><div class="account-layout"><aside class="account-sidebar"><div class="account-identity"><span class="account-avatar">${esc(db.user.name.slice(0,1).toUpperCase())}</span><div><strong>${esc(db.user.name)}</strong><small>${esc(db.user.email)}</small></div></div><div class="account-tabs">${tabs.map(([id,label])=>`<a href="#${id}" ${id===selected?'aria-current="page"':''}>${label}<span>›</span></a>`).join("")}</div>${db.user.role==="admin"?'<a class="btn secondary" href="admin.html">Painel administrativo</a>':""}<button data-logout class="text-btn logout-btn">Sair da conta</button></aside><div class="account-content">${content}<button class="text-btn" id="refreshAccount">Atualizar informações</button></div></div>`;
   $("refreshAccount").onclick = accountView;
+  panel.querySelectorAll("[data-delivery-action]").forEach(button=>button.onclick=async()=>{
+    const order=db.orders.find(o=>o.id===button.dataset.id);if(!order?.shipping)return;
+    const group=button.closest(".delivery-actions");group.querySelectorAll("button").forEach(b=>b.disabled=true);
+    try{await api("orders/delivery",{id:order.id,revision:order.shipping.revision,action:button.dataset.deliveryAction});await accountView();toast("Frete atualizado.");}
+    catch(e){toast(e.message);group.querySelectorAll("button").forEach(b=>b.disabled=false);}
+  });
   if ($("editProfile")) $("editProfile").onclick = () => {
     openModal("Editar nome", `<form id="profileForm" class="form-grid"><label>Nome completo<input name="name" required maxlength="100" value="${esc(db.user.name)}"></label><button class="btn primary">Salvar</button></form>`);
     $("profileForm").onsubmit = async e => {
