@@ -126,3 +126,33 @@ gera um arquivo temporário mongodump, restaura em outro banco de nome aleatóri
 compara documentos e índice único e remove somente os bancos criados por ela.
 Exige acesso de criação/remoção de bancos no ambiente separado.
 Não configura agendamento nem copia dados reais. Não execute no servidor Render.
+
+### Entrega manual por Uber Envios (somente demonstração)
+
+1. No painel, abra **Entregas** e cadastre o endereço completo de retirada
+   confirmado pela lojista. Não há endereço físico presumido ou preenchido.
+2. Em conta de cliente, simule um pedido, escolha Uber Envios e informe dados
+   fictícios de CEP, rua, número, bairro, cidade e UF. O pedido tem frete
+   pendente, distinto do total dos produtos.
+3. O cliente pode abrir o WhatsApp com um aviso explícito de teste contendo
+   somente a referência do pedido. Ele precisa decidir enviar a mensagem;
+   não há automação de WhatsApp, mensagens enviadas pelo servidor ou
+   compartilhamento automático de endereço com a Uber.
+4. No painel, abra o pedido em Entregas; consulte o destino e retirada.
+   O botão Copiar dados da entrega prepara um texto para conferência
+   interna. Não envie dados pessoais a terceiros durante a homologação.
+   Simule a consulta de preço e registre o frete, de R$ 0 a R$ 1.000.
+5. Em Minha conta → Meus pedidos, o titular aceita ou recusa a cotação.
+   Se recusada, o administrador pode registrar nova cotação; a revisão
+   impede aceitar valores antigos.
+6. Após aceite, marque o pedido em preparação. Registre manualmente
+   Uber solicitado (teste) e entrega concluída (teste). Finalize o pedido.
+   Nenhum botão chama a Uber, cobra ou confirma pagamento real. O
+   cancelamento comum é bloqueado depois de registrar a solicitação.
+7. Os e-mails opt-in usam a fila existente e não incluem os endereços.
+   Os limites de demonstração e o estado da fila continuam aplicáveis.
+
+A futura operação comercial requer aprovação da lojista sobre pagamento de
+frete, tratamento de dados, política de entrega, eventual cancelamento após
+solicitação e provedor WhatsApp caso seja desejado aviso automático.
+As etapas Nuvemshop/Velo continuam separadas e sem ativação comercial.
