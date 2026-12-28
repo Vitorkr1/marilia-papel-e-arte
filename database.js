@@ -40,6 +40,10 @@ export async function connect(
   await col("items").createIndex({active:1,cid:1,id:1});
   await col("items").createIndex({active:1,p:1,id:1});
   await col("items").createIndex({active:1,cid:1,p:1,id:1});
+  await col("mailOutbox").createIndex({status:1,nextAt:1,createdAt:1});
+  await col("mailOutbox").createIndex({createdAt:-1});
+  await col("mailOutbox").createIndex({uid:1,createdAt:1});
+  await col("mailOutbox").createIndex({expires:1},{expireAfterSeconds:0});
   await col("audit").createIndex({at:-1,_id:-1});
   const tx = (fn) =>
     client.withSession((s) =>

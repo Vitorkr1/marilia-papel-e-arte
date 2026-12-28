@@ -1892,3 +1892,6 @@ body:not(.admin-page) header { box-shadow:0 4px 18px #102c5910; }
 .admin-page .integration-card p {color:#667085;}
 .admin-page .integration-card .btn {justify-self:start;}
 @media(max-width:720px) {.admin-page .sidebar{overflow:visible;} .admin-page .inventory-toolbar select{min-width:120px;} .admin-page .integration-card{padding:16px;}}
+
+
+.notice-option{display:flex!important;align-items:flex-start;gap:10px;font-size:.9rem;line-height:1.5}.notice-option input[type=checkbox]{width:18px;height:18px;min-width:18px;min-height:18px;margin:2px 0;accent-color:#164487}.history-timeline{padding-left:1.25rem;margin:8px 0 14px}.history-timeline li{padding:4px 0;font-size:.9rem;line-height:1.45}

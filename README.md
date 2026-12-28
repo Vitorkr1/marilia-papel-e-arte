@@ -19,7 +19,7 @@ Cadastre pessoalmente sua conta e copie seu identificador em Minha conta. No ter
 ## Limites antes da abertura comercial
 - Carrinho anônimo fica na sessão do navegador até o login. Carrinho autenticado, contas, sessões, categorias, imagens dos cadastros, produtos, oficinas, pedidos, inscrições e auditoria administrativa usam MongoDB. Imagens de referência e marca fazem parte dos arquivos estáticos.
 - O total é recalculado no servidor. As reservas e baixas são transacionais. Alterações concorrentes podem exigir recarregar a página. Frete combinado à parte. O cancelamento repõe estoque ou vaga.
-- Não use dados reais de clientes nesta fase. Faltam verificação de e-mail, recuperação de senha, segundo fator do administrador, políticas de privacidade e retenção, backups com restauração testada, revisão independente e testes de carga. A limitação por IP fica em memória por instância. A vitrine e as tabelas locais paginam a exibição; /api/store ainda lê o catálogo local e o histórico completos. A publicação do catálogo oficial de 10 mil itens exige paginação no servidor e teste de carga. Não integre pagamentos antes de validar todo o fluxo.
+- Não use dados reais de clientes nesta fase. A verificação de e-mail para notificações usa Google ou recuperação de senha. Faltam segundo fator do administrador, políticas de privacidade e retenção, backups com restauração testada, revisão independente e testes de carga. A limitação por IP fica em memória por instância. A vitrine e as tabelas locais paginam a exibição; /api/store ainda lê o catálogo local e o histórico completos. A publicação do catálogo oficial de 10 mil itens exige paginação no servidor e teste de carga. Não integre pagamentos antes de validar todo o fluxo.
 
 ## Login com Google (opcional)
 No Google Cloud Console, crie um OAuth Client **Web application** e configure a tela de consentimento. Cadastre a URI de redirecionamento exata:
@@ -33,7 +33,7 @@ Não armazenamos access/refresh token do Google. Execute `node --test google-aut
 ## Conta, oficinas e operação demonstrativa
 - A conta permite editar o nome, trocar a senha mediante confirmação da atual (encerra todas as sessões) e consultar o histórico próprio e alterações de status. Contas somente Google não têm senha local. O painel lista clientes por páginas, sem hashes ou tokens.
 - No catálogo de oficinas, o botão Copiar link da oficina gera um endereço individual que encaminha para inscrição após login. As vagas e inscrições ainda são simuladas, sem cobrança ou confirmação comercial.
-- O painel mostra pedidos e inscrições de teste pendentes e consulta o contador a cada minuto enquanto visível. Não envia e-mail, WhatsApp ou notificações push. Cancelamentos são finais e devolvem a vaga/estoque local uma única vez.
+- O painel mostra pedidos e inscrições de teste pendentes e consulta o contador a cada minuto enquanto visível. E-mails transacionais demonstrativos são opcionais; não envia WhatsApp ou notificações push. Cancelamentos são finais e devolvem a vaga/estoque local uma única vez.
 - A integração comercial permanece isolada da demo; não ative venda real antes da confirmação da Velo, da configuração de pagamentos, fretes e revisão de segurança.
 - Testes unitários/HTTP: `node --test account.test.js integrations/*.test.mjs`.
 
@@ -51,3 +51,23 @@ de e-mail e redefinição em conta de homologação antes de ativar publicamente
 Pedidos e inscrições de demonstração agora enviam UUID por tentativa. O MongoDB
 impede duplicação da mesma referência por cliente e rejeita reutilização com dados
 diferentes. O catálogo, frete, pagamento e a sincronização oficial não foram ativados.
+
+
+### Notificações de pedidos e inscrições (homologação)
+
+Com `RESEND_API_KEY` e `RECOVERY_FROM` já configurados, defina
+`DEMO_EMAIL_NOTIFICATIONS=true` no Render exclusivamente para homologação.
+Por padrão o envio está desabilitado. Entre com uma conta de teste verificada
+pelo Google (ou conclua uma nova recuperação de senha), marque a opção de
+receber avisos ao realizar o pedido ou inscrição e altere seu status no painel.
+Todos os avisos identificam a demonstração e não confirmam cobrança ou entrega.
+
+A fila MongoDB usa referência única por evento, tentativas limitadas e chave
+de idempotência do Resend. A aba Notificações mostra o resultado de envio:
+aceito pelo provedor não é confirmação de entrega na caixa de entrada.
+O trabalhador depende do servidor ativo, portanto o plano gratuito pode atrasar
+envios. Registros expiram após 14 dias. Não são enviados avisos retroativos.
+O limite de homologação é 50 mensagens por dia UTC, 8 por cliente.
+Execute `npm test` e valide o recebimento em uma caixa de teste antes de
+qualquer liberação comercial. Não configure vendas reais, fretes ou pagamento
+com esta etapa.
