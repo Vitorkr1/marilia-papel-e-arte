@@ -413,7 +413,9 @@ function showView(view, push = true) {
   if (!["inicio","produtos","oficinas",...accountTabs].includes(view)) view = "inicio";
   if (push && location.hash !== "#" + view) history.pushState(null, "", "#" + view);
   const account = accountTabs.includes(view);
+  const previousView=document.body.dataset.view;
   document.body.dataset.view = account ? "conta" : view;
+  if(view==="inicio"&&previousView&&previousView!=="inicio"&&(cat||query||page!==1||sort!=="default")){cat=0;query="";page=1;sort="default";$("search").value="";$("sort").value="default";render();}
   $("inicio").hidden = view !== "inicio";
   $("departamentos").hidden = view !== "inicio";
   $("produtos").hidden = !["inicio","produtos"].includes(view);
@@ -581,6 +583,7 @@ function login(create = false, message = "") {
     <form id="access" class="form-grid">${create ? '<label>Nome completo<input name="name" autocomplete="name" required maxlength="100"></label>' : ""}
     <label>E-mail<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="Seu e-mail"></label>
     <label>Senha<div class="password-field"><input id="accessPassword" name="password" autocomplete="${create ? "new-password" : "current-password"}" type="password" required minlength="12" maxlength="128" placeholder="Mínimo de 12 caracteres"><button id="togglePassword" type="button" class="text-btn" aria-pressed="false">Mostrar</button></div></label>
+    ${!create ? '<details class="mfa-login"><summary>Código de segurança (administrador)</summary><label>Código do autenticador ou de recuperação<input name="code" autocomplete="one-time-code" maxlength="24" placeholder="Código de segurança"></label></details>' : ""}
     <p class="auth-error" id="authError" role="alert" ${message ? "" : "hidden"}>${esc(message)}</p>
     <button class="btn primary" type="submit">${create ? "Criar minha conta" : "Entrar"}</button>
     ${!create && db.recoveryEnabled ? '<button type="button" class="text-btn" id="forgotPassword">Esqueci minha senha</button>' : ""}
@@ -600,6 +603,7 @@ function login(create = false, message = "") {
       $("modal").close();
       if (!openLinkedCourse()) { if (!$("conta").hidden) { await accountView(); toast("Você entrou na loja"); } else if (qtyCount()) openCart(); else toast("Você entrou na loja"); }
     } catch (error) {
+      if(error.message.toLowerCase().includes("código") && document.querySelector(".mfa-login")) document.querySelector(".mfa-login").open=true;
       $("authError").textContent = error.message;
       $("authError").hidden = false;
     } finally {
