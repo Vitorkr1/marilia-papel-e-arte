@@ -9,6 +9,7 @@ const labels = {
   reports: "Relatórios",
   audit: "Histórico",
   integrations: "Integrações",
+  notifications: "Notificações",
 };
 const singular = { items: "produto", cats: "categoria", courses: "oficina" };
 let activeTab = location.hash.slice(1);
@@ -232,6 +233,17 @@ async function renderAudit(){
 function integrations(){
   return head("Integrações","Acompanhe os ambientes separados de homologação e produção.")+`<div class="admin-grid"><div class="admin-card integration-card"><h2>Nuvemshop · loja oficial</h2><p>Catálogo oficial em conferência. Não publica produtos nem envia pedidos.</p><a class="btn secondary" href="/api/integrations/nuvemshop/official/setup">Abrir integração oficial</a></div><div class="admin-card integration-card"><h2>Nuvemshop · testes</h2><p>Ambiente isolado para validar a sincronização e pedidos de homologação.</p><a class="btn secondary" href="/api/integrations/nuvemshop/setup">Abrir ambiente de testes</a></div><div class="admin-card integration-card"><h2>Velo</h2><p>Aguardando ativação e teste com a equipe responsável.</p></div><div class="admin-card integration-card"><h2>Pagamentos e entregas</h2><p>Operações simuladas. Ativação depende dos provedores e da validação comercial.</p></div></div>`;
 }
+async function renderNotifications(){
+  $("adminView").innerHTML=head("Notificações por e-mail","Acompanhe as mensagens de demonstração. Aceito pelo provedor não significa entregue na caixa de entrada.",'<button class="btn secondary" data-tab="notifications">Atualizar</button>')+'<div class="admin-card" id="mailArea" aria-live="polite">Carregando…</div>';
+  const area=$("mailArea");
+  try{
+    const data=await api("admin/notifications");if(!area.isConnected||activeTab!=="notifications")return;
+    const states={pending:"Na fila",processing:"Em processamento",accepted:"Aceito pelo provedor",failed:"Falhou",skipped:"Limite de envio"};
+    const events={received:"Registro recebido",preparing:"Em preparação",completed:"Concluído",confirmed:"Confirmada",cancelled:"Cancelamento"};
+    const counts=Object.fromEntries(data.counts.map(x=>[x._id,x.count]));
+    area.innerHTML='<p class="notice">'+(data.enabled?'Avisos de demonstração habilitados para clientes verificados que solicitarem o envio.':'Avisos desativados. Configure DEMO_EMAIL_NOTIFICATIONS=true no Render.')+'</p><div class="kpis">'+Object.entries(states).map(([k,v])=>'<div class="kpi"><small>'+esc(v)+'</small><strong>'+Number(counts[k]||0)+'</strong></div>').join("")+'</div>'+table(["Data","Tipo","Referência","Evento","Status","Tentativas"],data.rows.map(r=>'<tr><td>'+esc(new Date(r.createdAt).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</td><td>'+esc(labels[r.kind]||r.kind)+'</td><td>'+esc(r.ref.slice(0,8))+'</td><td>'+esc(events[r.event]||r.event)+'</td><td>'+badge(states[r.status]||r.status,r.status==="failed"?"off":"")+'</td><td>'+Number(r.attempts||0)+'</td></tr>'));
+  }catch(e){area.textContent=e.message;}
+}
 function renderAdmin() {
   document
     .querySelectorAll("#adminNav button")
@@ -241,6 +253,7 @@ function renderAdmin() {
   if (activeTab === "items") { renderInventory(); return; }
   if (activeTab === "reports") { $("adminView").innerHTML=reports(); return; }
   if (activeTab === "audit") { renderAudit(); return; }
+  if (activeTab === "notifications") { renderNotifications(); return; }
   if (activeTab === "integrations") { $("adminView").innerHTML=integrations(); return; }
   if (activeTab === "customers") {
     $("adminView").innerHTML = head("Clientes", "Consulte os clientes cadastrados na loja.") + `<div class="admin-card"><form id="customerSearch" class="admin-toolbar"><input name="q" maxlength="100" placeholder="Nome ou e-mail" value="${esc(search)}"><button class="btn secondary">Buscar</button></form><div id="customerArea" aria-live="polite"></div></div>`;
@@ -439,7 +452,7 @@ function record(t, id) {
   let canceled = !opts.length;
   modal(
     order ? "Detalhes do pedido" : "Detalhes da inscrição",
-    `<div class="detail-list"><div><b>${esc(x.id)}</b><br>${esc(x.name)} · ${formatDate(x.created)}</div><div><b>${order ? "Produtos" : "Oficina"}</b><br>${order ? (x.products || []).map(esc).join("<br>") : esc(x.course)}</div><div><b>Pagamento</b><br>${esc(x.payment)} · ${money(x.total)}${order ? "<br>" + esc(x.delivery) : ""}</div>${order && x.contact ? "<div><b>Contato fictício</b><br>" + esc(x.contact) + "</div>" : ""}</div><form class="form-grid" id="statusForm" style="margin-top:15px">${
+    `<div class="detail-list"><div><b>${esc(x.id)}</b><br>${esc(x.name)} · ${formatDate(x.created)}</div><div><b>${order ? "Produtos" : "Oficina"}</b><br>${order ? (x.products || []).map(esc).join("<br>") : esc(x.course)}</div><div><b>Histórico de andamento</b><br>${(x.statusHistory?.length ? x.statusHistory : [{status:x.status,at:x.updated||x.created}]).map(v=>esc(v.status)+" · "+esc(new Date(v.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))).join("<br>")}</div><div><b>Avisos por e-mail</b><br>${x.notifyDemo?"Solicitados":"Não solicitados"}</div><div><b>Pagamento simulado</b><br>${esc(x.payment)} · ${money(x.total)}${order ? "<br>" + esc(x.delivery) : ""}</div>${order && x.contact ? "<div><b>Contato fictício</b><br>" + esc(x.contact) + "</div>" : ""}</div><form class="form-grid" id="statusForm" style="margin-top:15px">${
       canceled
         ? "<p>Registro encerrado.</p>"
         : selectField(
@@ -511,3 +524,4 @@ $("activityButton").onclick = async () => { await refresh(); nav(activity?.order
 checkActivity();
 setInterval(checkActivity, 60000);
 document.addEventListener("visibilitychange", checkActivity);
+
