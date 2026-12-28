@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node --test",
+    "test": "node --test *.test.js integrations/*.test.mjs",
     "admin": "node --env-file-if-exists=.env admin-cli.js",
     "postinstall": "node restore-assets.js"
   },
