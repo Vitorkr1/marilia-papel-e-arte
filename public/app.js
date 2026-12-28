@@ -130,7 +130,7 @@ async function render() {
       .filter((c) => c.active)
       .map(
         (c) =>
-          `<article class="workshop"><img src="${asset(c.img)}" alt="${esc(c.n)}"><div><small>${esc(c.date)}</small><h3>${esc(c.n)}</h3><p>${esc(c.desc)}</p><span class="price">${money(c.p)}</span><div class="availability">${slots(c) > 0 ? slots(c) + " vagas disponíveis" : "Turma lotada"}</div><button class="btn primary" data-course="${c.id}" ${slots(c) ? "" : "disabled"}>Quero me inscrever</button><button class="text-btn" data-share-course="${c.id}">Copiar link da oficina</button></div></article>`,
+          `<article class="workshop"><img src="${asset(c.img)}" alt="${esc(c.n)}"><div><small>${esc(c.date)}</small><h3>${esc(c.n)}</h3><p>${esc(c.desc)}</p><span class="price">${money(c.p)}</span><div class="availability">${slots(c) > 0 ? slots(c) + " vagas disponíveis" : "Turma lotada"}</div>${activeEnrollment(c.id) ? '<a class="btn secondary" href="#inscricoes">Ver minha inscrição</a>' : `<button class="btn primary" data-course="${c.id}" ${slots(c) ? "" : "disabled"}>Quero me inscrever</button>`}<button class="text-btn" data-share-course="${c.id}">Copiar link da oficina</button></div></article>`,
       )
       .join("") ||
     '<p class="empty">Nenhuma oficina disponível no momento.</p>';
@@ -223,6 +223,12 @@ function detail(id) {
     }
   };
 }
+function activeEnrollment(id) { return db.enrollments.some(e=>e.courseId===id && (e.live===true || ["Simulada","Confirmada"].includes(e.status))); }
+function noticeChoice(){
+  if(!db.notificationsEnabled || db.user?.role!=="customer")return "";
+  if(!db.user.emailVerified)return '<small class="muted">Para receber e-mails de teste, vincule sua conta Google ou redefina a senha pelo e-mail cadastrado.</small>';
+  return '<label class="notice-option"><input type="checkbox" name="notifyDemo" value="yes"> Quero receber avisos deste registro de demonstração no meu e-mail.</label>';
+}
 function requestReference() {
   let previous, reference;
   return payload => {
@@ -248,7 +254,7 @@ function checkout() {
       )
       .join(
         "",
-      )}<div class="total"><span>Total dos produtos</span><span>${money(total)}</span></div></div><h3>Dados do cliente</h3><b>${esc(db.user.name)}</b><label>Contato (opcional)<input name="contact" placeholder="Telefone"></label><h3>Recebimento</h3><label>Modalidade<select name="delivery" id="delivery"><option>Retirar na loja</option><option>Entrega (a combinar)</option></select></label><label id="addressLabel" hidden>Endereço<input name="address" placeholder="Endereço de exemplo"></label><h3>Forma de pagamento</h3><label>Pagamento<select name="payment"><option>Pix</option><option>Cartão de crédito</option></select></label><button class="btn primary">Simular pedido · ${money(total)}</button></form>`,
+      )}<div class="total"><span>Total dos produtos</span><span>${money(total)}</span></div></div><h3>Dados do cliente</h3><b>${esc(db.user.name)}</b><label>Contato (opcional)<input name="contact" placeholder="Telefone"></label><h3>Recebimento</h3><label>Modalidade<select name="delivery" id="delivery"><option>Retirar na loja</option><option>Entrega (a combinar)</option></select></label><label id="addressLabel" hidden>Endereço<input name="address" placeholder="Endereço de exemplo"></label><h3>Forma de pagamento</h3><label>Pagamento<select name="payment"><option>Pix</option><option>Cartão de crédito</option></select></label>${noticeChoice()}<button class="btn primary">Simular pedido · ${money(total)}</button></form>`,
   );
   $("delivery").onchange = () => {
     $("addressLabel").hidden = $("delivery").selectedIndex === 0;
@@ -269,6 +275,7 @@ function checkout() {
       address: f.get("address"),
       payment: f.get("payment"),
       delivery: f.get("delivery"),
+      notifyDemo:f.get("notifyDemo")==="yes",
     }));
     cart = {};
     openModal(
@@ -281,11 +288,12 @@ function checkout() {
 }
 function register(id) {
   if (!db.user) return login();
+  if(activeEnrollment(id)){showView("inscricoes");return toast("Você já possui uma inscrição ativa nesta oficina.");}
   let c = db.courses.find((x) => x.id === id && x.active);
   if (!c || !slots(c)) return toast("Turma indisponível");
   openModal(
     "Inscrição na oficina",
-    `<div class="registration-info"><img src="${asset(c.img)}" alt=""><div><h3>${esc(c.n)}</h3><p>${esc(c.date)} · ${slots(c)} vagas</p><span class="price">${money(c.p)}</span></div></div><div class="notice">Use dados fictícios. Nenhuma inscrição ou pagamento real será enviado.</div><form class="form-grid" id="registration"><b>${esc(db.user.name)} · ${esc(db.user.email)}</b><label>Forma de pagamento<select name="payment"><option>Pix</option><option>Cartão de crédito</option></select></label><button class="btn primary">Simular inscrição · ${money(c.p)}</button></form>`,
+    `<div class="registration-info"><img src="${asset(c.img)}" alt=""><div><h3>${esc(c.n)}</h3><p>${esc(c.date)} · ${slots(c)} vagas</p><span class="price">${money(c.p)}</span></div></div><div class="notice">Use dados fictícios. Nenhuma inscrição ou pagamento real será enviado.</div><form class="form-grid" id="registration"><b>${esc(db.user.name)} · ${esc(db.user.email)}</b><label>Forma de pagamento<select name="payment"><option>Pix</option><option>Cartão de crédito</option></select></label>${noticeChoice()}<button class="btn primary">Simular inscrição · ${money(c.p)}</button></form>`,
   );
   const enrollmentReference = requestReference();
   $("registration").onsubmit = async (e) => {
@@ -296,6 +304,7 @@ function register(id) {
     await api("enrollments", enrollmentReference({
       courseId: id,
       payment: new FormData(e.target).get("payment"),
+      notifyDemo:new FormData(e.target).get("notifyDemo")==="yes",
     }));
     openModal(
       "Inscrição registrada",
@@ -431,9 +440,10 @@ async function accountView() {
   try { await loadStore(); } catch(e) { toast(e.message); return; }
   if (selected !== activeAccountTab || $("conta").hidden) return;
   if (!db.user) { return accountView(); }
-  const historyRows = (rows, isOrder) => rows.map(o => `<details class="history-card"><summary><span><strong>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)}</strong><small>${formatDate(o.created)}</small></span><span><strong>${money(o.total)}</strong><small class="history-status">${esc(o.status)}</small></span></summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}<p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || '<div class="account-empty"><h3>Nenhum registro por enquanto</h3><p>Seus registros aparecerão aqui.</p><a href="'+(isOrder?'#produtos':'#oficinas')+'" class="btn secondary">'+(isOrder?'Explorar produtos':'Conhecer oficinas')+'</a></div>';
+  const timeline = o => (o.statusHistory?.length ? o.statusHistory : [{status:o.status,at:o.updated||o.created}]).map(x=>'<li><strong>'+esc(x.status)+'</strong> · '+esc(new Date(x.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</li>').join("");
+  const historyRows = (rows, isOrder) => rows.map(o => `<details class="history-card"><summary><span><strong>${esc(isOrder ? "Pedido " + o.id.slice(0,8) : o.course)}</strong><small>${formatDate(o.created)}</small></span><span><strong>${money(o.total)}</strong><small class="history-status">${esc(o.status)}</small></span></summary><p>Registrado em ${formatDate(o.created)}${o.updated ? " · Atualizado em " + formatDate(o.updated) : ""}</p>${isOrder ? "<p>" + (o.products || []).map(esc).join(" · ") + "</p>" : ""}${!isOrder&&o.courseDate ? "<p>Turma: "+esc(o.courseDate)+"</p>" : ""}<h4>Histórico de andamento</h4><ol class="history-timeline">${timeline(o)}</ol><p>${o.notifyDemo?"Avisos por e-mail solicitados · sujeitos ao envio":"Sem avisos por e-mail"}</p><p>Pagamento simulado · nenhuma cobrança real</p></details>`).join("") || '<div class="account-empty"><h3>Nenhum registro por enquanto</h3><p>Seus registros aparecerão aqui.</p><a href="'+(isOrder?'#produtos':'#oficinas')+'" class="btn secondary">'+(isOrder?'Explorar produtos':'Conhecer oficinas')+'</a></div>';
   const tabs = [["conta","Visão geral"],["pedidos","Meus pedidos"],["inscricoes","Minhas inscrições"],["seguranca","Dados e segurança"]];
-  const security = `<h2>Dados e segurança</h2><div class="account-data"><b>Nome completo</b><span>${esc(db.user.name)}</span><b>E-mail</b><span>${esc(db.user.email)}</span></div><div class="account-actions"><button id="editProfile" class="btn secondary">Editar nome</button><button id="revokeSessions" class="btn secondary">Encerrar outras sessões</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details>`;
+  const security = `<h2>Dados e segurança</h2><div class="account-data"><b>Nome completo</b><span>${esc(db.user.name)}</span><b>E-mail</b><span>${esc(db.user.email)} · ${db.user.emailVerified?"Verificado":"Não verificado"}</span></div><div class="account-actions"><button id="editProfile" class="btn secondary">Editar nome</button><button id="revokeSessions" class="btn secondary">Encerrar outras sessões</button>${db.user.hasPassword ? '<button id="changePassword" class="btn secondary">Alterar senha</button>' : ""}${db.user.role==="customer" && db.googleAuth && !db.user.googleLinked ? '<button class="btn secondary" id="linkGoogle">Vincular Google</button>' : db.user.googleLinked ? '<span>Google vinculado</span>' : ""}</div><details><summary>Identificador da conta</summary><code>${esc(db.user.accountId)}</code><button class="text-btn" id="copyAccount">Copiar identificador</button></details>`;
   const content = selected === "pedidos" ? '<h2>Meus pedidos</h2>'+historyRows(db.orders,true) : selected === "inscricoes" ? '<h2>Minhas inscrições</h2>'+historyRows(db.enrollments,false) : selected === "seguranca" ? security : `<h2>Olá, ${esc(db.user.name.split(" ")[0])}!</h2><div class="account-stats"><a href="#pedidos"><strong>${db.orders.length}</strong><span>Meus pedidos →</span></a><a href="#inscricoes"><strong>${db.enrollments.length}</strong><span>Minhas inscrições →</span></a><a href="#seguranca"><strong>Perfil</strong><span>Dados e segurança →</span></a></div><h3>Pedidos recentes</h3>${historyRows(db.orders.slice(0,3),true)}`;
   panel.innerHTML = `<h1>Minha conta</h1><div class="account-layout"><aside class="account-sidebar"><div class="account-identity"><span class="account-avatar">${esc(db.user.name.slice(0,1).toUpperCase())}</span><div><strong>${esc(db.user.name)}</strong><small>${esc(db.user.email)}</small></div></div><div class="account-tabs">${tabs.map(([id,label])=>`<a href="#${id}" ${id===selected?'aria-current="page"':''}>${label}<span>›</span></a>`).join("")}</div>${db.user.role==="admin"?'<a class="btn secondary" href="admin.html">Painel administrativo</a>':""}<button data-logout class="text-btn logout-btn">Sair da conta</button></aside><div class="account-content">${content}<button class="text-btn" id="refreshAccount">Atualizar informações</button></div></div>`;
   $("refreshAccount").onclick = accountView;
