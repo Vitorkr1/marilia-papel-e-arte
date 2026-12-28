@@ -14,6 +14,8 @@ import {
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./database.js";
+import { fingerprint, previousRequest } from "./request-id.js";
+import { registerRecovery } from "./recovery.js";
 import { registerCatalog } from "./catalog.js";
 import { registerManagement } from "./management.js";
 import { registerAccountRoutes, nextStatuses } from "./account.js";
@@ -80,7 +82,7 @@ const cart = z
   .array(z.strictObject({ id, qty: id.max(99999) }))
   .max(100)
   .refine((a) => new Set(a.map((x) => x.id)).size === a.length);
-const clean = ({ _id, uid, ...rest }) => rest;
+const clean = ({ _id, uid, requestId, requestFingerprint, ...rest }) => rest;
 export function createApp({ col, tx }, origin) {
   const app = express(),
     secure = origin.startsWith("https://"),
@@ -157,6 +159,7 @@ export function createApp({ col, tx }, origin) {
     req.user?.role === "admin" ? next() : fail("Acesso restrito", 403);
   registerDemoOAuth(app, { col, admin, limit });
   registerAccountRoutes(app, { col, tx, auth, admin, limit, derive, fail });
+  const recoveryEnabled = registerRecovery(app,{col,tx,derive,origin,limit,fail});
   registerCatalog(app,{col,admin,limit,fail});
   registerManagement(app,{col,admin,limit});
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
@@ -291,6 +294,7 @@ export function createApp({ col, tx }, origin) {
     const u = req.user,
       d = {
         googleAuth: Boolean(google),
+        recoveryEnabled,
         user: u ? { name: u.name, email: u.email, role: u.role, cart: u.cart,
           googleLinked: Boolean(u.googleSub), hasPassword: Boolean(u.hasPassword), accountId: String(u._id) } : null,
       };
@@ -326,10 +330,18 @@ export function createApp({ col, tx }, origin) {
     );
     res.json({ ok: true });
   });
-  const change = (fn) => async (req, res) => {
+  const change = (fn, kind) => async (req, res) => {
     const { version, ...payload } = req.body || {};
+    const requestId = kind ? payload.requestId : undefined;
+    if (kind) delete payload.requestId;
+    let response = { ok:true };
     id.parse(version);
     await tx(async (o) => {
+      response = { ok:true };
+      if (kind && requestId !== undefined) {
+        const previous = await previousRequest(col, kind, req.user._id, requestId, payload, o, fail);
+        if (previous) { response = previous; return; }
+      }
       const result = await col("meta").updateOne(
         { _id: "catalog", version },
         { $inc: { version: 1 } },
@@ -337,9 +349,9 @@ export function createApp({ col, tx }, origin) {
       );
       if (!result.modifiedCount)
         fail("Os dados mudaram. Atualize a página para conferir.", 409);
-      await fn(payload, o, req.user);
+      await fn(payload, o, req.user, requestId ? { requestId, requestFingerprint: fingerprint(payload) } : {});
     });
-    res.json({ ok: true });
+    res.json(response);
   };
   const record = (u, p) => ({
     id: randomUUID(),
@@ -352,7 +364,7 @@ export function createApp({ col, tx }, origin) {
   app.post(
     "/api/orders",
     auth,
-    change(async (body, o, u) => {
+    change(async (body, o, u, reference) => {
       const b = z
         .strictObject({
           lines: cart,
@@ -382,6 +394,7 @@ export function createApp({ col, tx }, origin) {
       await col("orders").insertOne(
         {
           ...record(u, b.payment),
+          ...reference,
           ...b,
           lines,
           total,
@@ -391,12 +404,12 @@ export function createApp({ col, tx }, origin) {
         o,
       );
       await col("users").updateOne({ _id: u._id }, { $set: { cart: [] } }, o);
-    }),
+    }, "orders"),
   );
   app.post(
     "/api/enrollments",
     auth,
-    change(async (body, o, u) => {
+    change(async (body, o, u, reference) => {
       const b = z.strictObject({ courseId: id, payment }).parse(body);
       const c = await col("courses").findOneAndUpdate(
         {
@@ -411,6 +424,7 @@ export function createApp({ col, tx }, origin) {
       await col("enrollments").insertOne(
         {
           ...record(u, b.payment),
+          ...reference,
           ...b,
           course: c.n,
           total: c.p,
@@ -419,7 +433,7 @@ export function createApp({ col, tx }, origin) {
         },
         o,
       );
-    }),
+    }, "enrollments"),
   );
   app.post(
     "/api/admin",
@@ -562,5 +576,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     () => console.log("Loja iniciada"),
   );
 }
+
 
 
