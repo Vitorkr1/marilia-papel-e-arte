@@ -7,7 +7,8 @@ const statusCodes = {
   orders: {"Simulado":"received","Em preparação":"preparing","Concluído":"completed","Cancelado":"cancelled"},
   enrollments: {"Simulada":"received","Confirmada":"confirmed","Cancelada":"cancelled"},
 };
-const labels = {orders:"Pedido",enrollments:"Inscrição"};
+const labels = {orders:"Pedido",enrollments:"Inscrição",delivery:"Pedido"};
+const deliveryLabels={delivery_quote:"Frete de teste disponível",delivery_accepted:"Frete de teste aceito",delivery_declined:"Frete de teste recusado",delivery_requested:"Solicitação de Uber registrada em teste",delivery_delivered:"Entrega de teste concluída"};
 export function notificationSender(env = process.env, request = fetch) {
   const key = env.RESEND_API_KEY?.trim(), from = env.RECOVERY_FROM?.trim();
   if (!key || !from || env.DEMO_EMAIL_NOTIFICATIONS !== "true") return null;
@@ -22,18 +23,19 @@ export function notificationSender(env = process.env, request = fetch) {
   };
 }
 export function buildNotice(kind, record, origin, timestamp = Date.now()) {
-  const code = statusCodes[kind]?.[record.status];
+  const delivery=kind==="delivery";
+  const code=delivery?(Object.hasOwn(deliveryLabels,record.deliveryEvent)&&Number.isInteger(record.shipping?.revision)&&record.shipping.revision>0?record.deliveryEvent:null):statusCodes[kind]?.[record.status];
   if (!code || record.notifyDemo !== true || !record.uid || !/^[a-f0-9-]{36}$/i.test(record.id) ||
       typeof record.email!=="string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(record.email)) return null;
   const label=labels[kind], ref=record.id.slice(0,8);
-  const statusText=kind==="orders" ? {received:"Pedido de teste recebido",preparing:"Pedido de teste em preparação",completed:"Pedido de teste concluído",cancelled:"Pedido de teste cancelado"}[code]
+  const statusText=delivery?deliveryLabels[code]:kind==="orders" ? {received:"Pedido de teste recebido",preparing:"Pedido de teste em preparação",completed:"Pedido de teste concluído",cancelled:"Pedido de teste cancelado"}[code]
     : {received:"Inscrição de teste recebida",confirmed:"Inscrição de teste confirmada",cancelled:"Inscrição de teste cancelada"}[code];
   const createdAt=new Date(timestamp);
-  return {_id:"demo/"+kind+"/"+record.id+"/"+code,uid:record.uid,kind,ref:record.id,event:code,status:"pending",attempts:0,createdAt,nextAt:createdAt,
+  return {_id:"demo/"+kind+"/"+record.id+"/"+code+(delivery?"/"+record.shipping.revision:""),uid:record.uid,kind,ref:record.id,event:code,status:"pending",attempts:0,createdAt,nextAt:createdAt,
     deadline:new Date(timestamp+WINDOW),expires:new Date(timestamp+RETAIN),to:record.email,
     subject:"[DEMONSTRAÇÃO] "+statusText+" #"+ref,
-    text:statusText+".\n"+label+" de referência: "+ref+"\nStatus: "+record.status+
-      "\n\nEste e-mail faz parte do ambiente de demonstração da Marília Papel e Arte. Não houve cobrança, confirmação de pagamento, reserva real ou expedição.\nAcompanhe seu registro em "+origin+"/#"+(kind==="orders"?"pedidos":"inscricoes")+
+    text:statusText+".\n"+label+" de referência: "+ref+"\nStatus: "+(delivery?statusText:record.status)+(delivery&&code==="delivery_quote"&&Number.isInteger(record.shipping.feeCents)?"\nFrete simulado: "+(record.shipping.feeCents/100).toLocaleString("pt-BR",{style:"currency",currency:"BRL"})+"\nConfira e responda em Minha conta.":"")+
+      "\n\nEste e-mail faz parte do ambiente de demonstração da Marília Papel e Arte. Não houve cobrança, confirmação de pagamento, reserva real ou expedição.\nAcompanhe seu registro em "+origin+"/#"+(kind==="enrollments"?"inscricoes":"pedidos")+
       "\n\nSe não reconhece esta mensagem, ignore-a e entre em contato com a loja."};
 }
 export async function queueNotice(col,kind,record,origin,options,now=Date.now) {
