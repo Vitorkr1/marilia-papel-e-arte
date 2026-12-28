@@ -18,7 +18,7 @@ import { fingerprint, previousRequest } from "./request-id.js";
 import { notificationSender, queueNotice, startNotificationWorker, registerNotificationAdmin } from "./notifications.js";
 import { registerRecovery } from "./recovery.js";
 import { registerCatalog } from "./catalog.js";
-import { UBER_DELIVERY,destinationSchema,formatDestination,initialShipping,registerDelivery } from "./delivery.js";
+import { UBER_DELIVERY,destinationSchema,formatDestination,initialShipping,registerDelivery,normalizeWhatsApp } from "./delivery.js";
 import { registerMfa, verifyFactor } from "./mfa.js";
 import { registerReports, registerSeo } from "./production-tools.js";
 import { registerManagement } from "./management.js";
@@ -173,7 +173,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
 
   registerNotificationAdmin(app,{col,admin,limit,enabled:notifications});
   app.use(["/admin.html", "/admin.js"], (req, res, next) =>
-    req.user?.role === "admin" ? next() : res.redirect("/?entrar=1"),
+    req.user?.role === "admin" ? next() : res.redirect("/admin-login.html"),
   );
   const session = async (req, res, user, redirect = false) => {
     const token = randomBytes(32).toString("hex"),
@@ -211,11 +211,12 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
     await session(req, res, { _id: result.insertedId });
   });
   app.post("/api/login", limit(12), async (req, res) => {
-    const input = z.strictObject({ email, password, code:z.string().trim().max(24).optional() }).parse(req.body),
+    const input = z.strictObject({ email, password, code:z.string().trim().max(24).optional(),adminOnly:z.boolean().optional() }).parse(req.body),
       u = await col("users").findOne({ email: input.email });
     const digest = await derive(input.password, u?.salt || "invalid");
     if (!u?.digest || !/^[a-f0-9]{128}$/.test(u.digest) || !timingSafeEqual(digest, Buffer.from(u.digest, "hex")))
       fail("E-mail ou senha inválidos", 401);
+    if(input.adminOnly && u.role!=="admin") fail("Acesso administrativo restrito",403);
     if(u.role==="admin" && u.mfa) await verifyFactor(col,u,input.code,fail);
     await session(req, res, u);
   });
@@ -389,6 +390,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
           delivery: z.enum(["Retirar na loja", "Entrega (a combinar)", UBER_DELIVERY]),
           destination:destinationSchema.optional(),
           contact: z.string().max(60),
+          whatsappConsent:z.boolean().optional(),
           address: z.string().max(250),
           notifyDemo:z.boolean().optional(),
         })
@@ -400,6 +402,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
         fail("Confira os itens e o endereço");
       if(b.delivery===UBER_DELIVERY && !b.destination) fail("Preencha o endereço completo para a entrega.");
       if(b.delivery!==UBER_DELIVERY && b.destination) fail("Endereço estruturado incompatível com a modalidade.");
+      if(b.whatsappConsent && (b.delivery!==UBER_DELIVERY || !normalizeWhatsApp(b.contact))) fail("Informe um WhatsApp brasileiro válido com DDD.");
       const lines = [];
       for (const l of b.lines) {
         const p = await col("items").findOneAndUpdate(
@@ -417,6 +420,7 @@ export function createApp({ col, tx }, origin, { notifications = Boolean(notific
           ...record(u, b.payment),
           ...reference,
           ...orderInput,
+          whatsappConsent:Boolean(b.whatsappConsent),
           ...(b.delivery===UBER_DELIVERY?{address:formatDestination(destination),shipping:initialShipping(destination)}:{}),
           lines,
           total,

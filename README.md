@@ -156,3 +156,8 @@ A futura operação comercial requer aprovação da lojista sobre pagamento de
 frete, tratamento de dados, política de entrega, eventual cancelamento após
 solicitação e provedor WhatsApp caso seja desejado aviso automático.
 As etapas Nuvemshop/Velo continuam separadas e sem ativação comercial.
+
+### Central de entregas e acesso administrativo
+- Acesse /admin.html; sem sessão administrativa, abre a página /admin-login.html (e-mail, senha e código de segurança quando ativado).
+- Em Entregas, configure o endereço de retirada. Na cotação, consulte a rota no Maps, confira preço no Uber e registre distância opcional e frete. A distância não é obtida automaticamente do Google e não representa cotação da Uber.
+- Salve a cotação; a tela mostra a mensagem e, se houver consentimento e telefone válido do pedido, abre o WhatsApp com valores e link para Minha conta. O operador revisa e envia manualmente. O aceite permanece autenticado no site, vinculado à revisão da cotação. Em homologação, use somente seu próprio telefone.

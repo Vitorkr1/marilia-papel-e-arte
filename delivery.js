@@ -11,6 +11,12 @@ export const destinationSchema=z.strictObject({
 export function formatDestination(d){
   return [d.street+", "+d.number,d.complement,d.district,d.city+" - "+d.state,"CEP "+d.cep.slice(0,5)+"-"+d.cep.slice(5),d.reference&&"Referência: "+d.reference].filter(Boolean).join(" · ");
 }
+export function normalizeWhatsApp(value){
+  if(typeof value!=="string"||!/^\+?[0-9 ()-]+$/.test(value.trim()))return null;
+  let digits=value.replace(/\D/g,"");
+  if(digits.length===10||digits.length===11)digits="55"+digits;
+  return /^55[1-9][0-9](?:9[0-9]{8}|[2-5][0-9]{7})$/.test(digits)?digits:null;
+}
 export function initialShipping(destination,now=new Date()){
   return {method:"uber-manual",destination,stage:"awaiting_quote",revision:0,feeCents:null,history:[{stage:"awaiting_quote",at:now}]};
 }
@@ -31,7 +37,7 @@ export function transitionShipping(order,input,role,pickup,fail,now=new Date()){
       if(!["awaiting_quote","awaiting_customer","declined"].includes(previous.stage))reject(fail,"Não é possível alterar este frete.");
       if(!pickup?.trim())reject(fail,"Configure o endereço de retirada em Entregas.");
       z.number().int().min(0).max(100000).parse(input.feeCents);
-      next.feeCents=input.feeCents;next.pickup=pickup;break;
+      next.feeCents=input.feeCents;next.pickup=pickup;next.distanceKm=input.distanceKm===undefined?null:z.number().min(0).max(1000).parse(input.distanceKm);break;
     case "accept":
     case "decline":
       if(previous.stage!=="awaiting_customer"||!Number.isInteger(previous.feeCents))reject(fail,"Não há cotação aguardando resposta.");
@@ -45,13 +51,13 @@ export function transitionShipping(order,input,role,pickup,fail,now=new Date()){
     default:fail("Ação inválida");
   }
   next.stage=stages[action];next.revision=previous.revision+1;
-  next.history=[...previous.history,{stage:next.stage,at:now,...(action==="quote"?{feeCents:next.feeCents}:{})}];
+  next.history=[...previous.history,{stage:next.stage,at:now,...(action==="quote"?{feeCents:next.feeCents,distanceKm:next.distanceKm}:{})}];
   // Keep the record bounded. Reject excessive re-quoting instead of silently losing history.
   if(next.history.length>50)reject(fail,"Limite de alterações alcançado. Revise o pedido.");
   return {shipping:next,event:events[action]};
 }
 const inputSchema=z.discriminatedUnion("action",[
-  z.strictObject({id:z.string().uuid(),revision:z.number().int().nonnegative(),action:z.literal("quote"),feeCents:z.number().int().min(0).max(100000)}),
+  z.strictObject({id:z.string().uuid(),revision:z.number().int().nonnegative(),action:z.literal("quote"),feeCents:z.number().int().min(0).max(100000),distanceKm:z.number().min(0).max(1000).optional()}),
   ...["accept","decline","request","deliver"].map(action=>z.strictObject({id:z.string().uuid(),revision:z.number().int().nonnegative(),action:z.literal(action)}))
 ]);
 export function registerDelivery(app,{col,tx,auth,admin,limit,fail,notify}){

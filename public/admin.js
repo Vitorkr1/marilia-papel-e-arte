@@ -1,3 +1,4 @@
+import {directionsUrl,quoteMessage,customerWhatsApp,phoneForOrder} from "./delivery-tools.js?v=1";
 const labels = {
   dashboard: "Visão geral",
   items: "Produtos",
@@ -260,11 +261,13 @@ async function renderSecurity(){
   }catch(e){area.textContent=e.message;}
 }
 async function renderDeliveries(){
-  $("adminView").innerHTML=head("Entregas via Uber","Cotação manual, aceite do cliente e acompanhamento de testes. Nenhuma solicitação é enviada à Uber.")+'<div class="admin-card integration-card" id="pickupArea">Carregando endereço de retirada…</div><div class="admin-card" id="deliveryArea"></div>';
-  const pickupArea=$("pickupArea"),area=$("deliveryArea");
   const orders=db.orders.filter(o=>o.shipping?.method==="uber-manual");
+  const count=st=>orders.filter(o=>o.status!=="Cancelado"&&o.shipping.stage===st).length;
+  $("adminView").innerHTML=head("Central de entregas","Consulte rotas, negocie o frete e acompanhe a aprovação do cliente.")+
+  '<div class="delivery-kpis">'+[["A cotar",count("awaiting_quote")+count("declined")],["Aguardando cliente",count("awaiting_customer")],["Frete aprovado",count("accepted")],["Em entrega",count("requested")]].map(([label,n])=>'<div class="kpi"><small>'+label+'</small><strong>'+n+'</strong></div>').join("")+'</div><div class="admin-card" id="deliveryArea"></div><div class="admin-card integration-card pickup-config" id="pickupArea">Carregando endereço de retirada…</div>';
+  const pickupArea=$("pickupArea"),area=$("deliveryArea");
   const pages=Math.max(1,Math.ceil(orders.length/25));tablePage=Math.min(tablePage,pages);
-  area.innerHTML='<div class="admin-card-head"><h2>Pedidos com entrega</h2><span>'+orders.length+' registro(s)</span></div>'+table(["Pedido","Cliente","Frete","Andamento","Ações"],orders.slice((tablePage-1)*25,tablePage*25).map(o=>'<tr><td>'+esc(o.id.slice(0,8))+'<br><small>'+formatDate(o.created)+'</small></td><td>'+esc(o.name)+'</td><td>'+shippingMoney(o.shipping)+'</td><td>'+badge(o.status==="Cancelado"?"Cancelado":shippingLabel(o.shipping.stage),o.status==="Cancelado"?"off":"")+'</td><td><button class="small-action" data-record="orders" data-id="'+esc(o.id)+'">Gerenciar</button></td></tr>'))+pager(tablePage,pages,orders.length);
+  area.innerHTML='<div class="admin-card-head"><h2>Pedidos com entrega</h2><span>'+orders.length+' registro(s)</span></div>'+table(["Pedido / cliente","Produtos","Frete","Distância","Andamento","Ações"],orders.slice((tablePage-1)*25,tablePage*25).map(o=>'<tr><td><b>'+esc(o.name)+'</b><br><small>#'+esc(o.id.slice(0,8))+' · '+formatDate(o.created)+'</small></td><td>'+money(o.total)+'</td><td><b>'+shippingMoney(o.shipping)+'</b></td><td>'+(Number.isFinite(o.shipping.distanceKm)?o.shipping.distanceKm.toLocaleString("pt-BR")+" km":"—")+'</td><td>'+badge(o.status==="Cancelado"?"Cancelado":shippingLabel(o.shipping.stage),o.status==="Cancelado"?"off":o.shipping.stage==="awaiting_customer"||o.shipping.stage==="awaiting_quote"?"warn":"")+'</td><td><button class="small-action" data-record="orders" data-id="'+esc(o.id)+'">Gerenciar →</button></td></tr>'))+pager(tablePage,pages,orders.length);
   try{
     const config=await api("admin/delivery-settings");if(!pickupArea.isConnected)return;
     pickupArea.innerHTML='<h2>Endereço de retirada</h2><p>Cadastre o endereço completo e confirmado da loja. Durante a demonstração, não solicite entregas reais.</p><form id="pickupForm" class="form-grid"><label>Endereço<input name="pickup" maxlength="500" minlength="10" value="'+esc(config.pickup)+'" placeholder="Rua, número, bairro, cidade, UF e CEP" required></label><button class="btn primary">Salvar endereço de retirada</button></form>';
@@ -272,6 +275,8 @@ async function renderDeliveries(){
   }catch(e){pickupArea.textContent=e.message;}
 }
 function renderAdmin() {
+  $("adminSection").textContent=labels[activeTab];
+  $("adminIdentity").textContent=db.user?.name||"Administradora";
   document
     .querySelectorAll("#adminNav button")
     .forEach((b) =>
@@ -472,24 +477,41 @@ function deleteRecord(t, id) {
   };
 }
 async function renderDeliveryDetail(o){
-  const s=o.shipping, active=["Simulado","Em preparação"].includes(o.status);
-  const section=document.createElement("section");section.className="delivery-summary";
-  section.innerHTML='<h3>Entrega via Uber Envios</h3><p><b>'+esc(o.status==="Cancelado"?"Cancelado":shippingLabel(s.stage))+'</b></p><p><b>Destino:</b> '+esc(shippingDestination(s.destination))+'</p><p><b>Retirada:</b> <span id="deliveryPickup">'+esc(s.pickup||"Consultando configuração…")+'</span></p><p><b>Produtos:</b> '+money(o.total)+' · <b>Frete:</b> '+shippingMoney(s)+(Number.isInteger(s.feeCents)?' · <b>Total simulado:</b> '+shippingTotal(o):'')+'</p><details><summary>Histórico da entrega</summary><ol class="history-timeline">'+s.history.map(h=>'<li>'+esc(shippingLabel(h.stage))+(Number.isInteger(h.feeCents)?' · '+money(h.feeCents/100):'')+' · '+esc(new Date(h.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</li>').join("")+'</ol></details><p class="notice">Demonstração: consulte o preço manualmente. Não há comunicação automática com a Uber nem cobrança.</p><button class="btn secondary" id="copyDelivery">Copiar dados da entrega</button>'+ (active&&["awaiting_quote","awaiting_customer","declined"].includes(s.stage)?'<form id="quoteDelivery" class="form-grid"><label>Frete de teste (R$)<input name="fee" type="number" min="0" max="1000" step="0.01" required value="'+(Number.isInteger(s.feeCents)?s.feeCents/100:"")+'"></label><button class="btn primary">Registrar cotação</button></form>':'')+(active&&s.stage==="accepted"&&o.status==="Em preparação"?'<button class="btn primary" id="requestDelivery">Registrar Uber solicitado (teste)</button>':'')+(active&&s.stage==="accepted"&&o.status==="Simulado"?'<p>Marque o pedido como Em preparação para registrar a solicitação simulada.</p>':'')+(active&&s.stage==="requested"?'<button class="btn primary" id="completeDelivery">Registrar entrega concluída (teste)</button>':'');
+  const s=o.shipping, active=["Simulado","Em preparação"].includes(o.status),editable=active&&["awaiting_quote","awaiting_customer","declined"].includes(s.stage);
+  const section=document.createElement("section");section.className="delivery-workspace";
+  const lines=Array.isArray(o.lines)&&o.lines.length?o.lines.map(l=>'<div><span>'+esc(l.qty)+' × '+esc(l.name)+'</span><b>'+money(Math.round(l.price*100)*l.qty/100)+'</b></div>').join(""):(o.products||[]).map(l=>'<div><span>'+esc(l)+'</span></div>').join("");
+  const preview=quoteMessage(o,location.origin),wa=customerWhatsApp(o,location.origin);
+  section.innerHTML='<div class="delivery-title"><div><small>UBER ENVIOS</small><h3>Cotação e entrega</h3></div>'+badge(o.status==="Cancelado"?"Cancelado":shippingLabel(s.stage),s.stage.startsWith("awaiting")?"warn":"")+'</div>'+
+    '<div class="route-card"><div class="route-stop"><span class="route-dot"></span><div><small>RETIRADA</small><b id="deliveryPickup">'+esc(s.pickup||"Consultando configuração…")+'</b></div></div><div class="route-stop"><span class="route-dot destination"></span><div><small>DESTINO</small><b>'+esc(shippingDestination(s.destination))+'</b></div></div><div class="route-actions"><a id="deliveryRoute" class="btn secondary" target="_blank" rel="noopener noreferrer" hidden>Consultar distância e tempo no Maps ↗</a><button class="small-action" id="copyDelivery">Copiar dados</button></div><small>O Maps abre a rota em outra aba. Confira o local indicado e o preço no aplicativo da Uber.</small></div>'+
+    '<div class="quote-items"><h4>Produtos do pedido</h4>'+lines+'</div><div class="quote-totals"><div><span>Subtotal dos produtos</span><b>'+money(o.total)+'</b></div><div><span>Frete Uber</span><b id="quoteFee">'+shippingMoney(s)+'</b></div><div class="grand-total"><span>Total do pedido</span><b id="quoteTotal">'+(Number.isInteger(s.feeCents)?shippingTotal(o):"A cotar")+'</b></div></div>'+
+    (editable?'<form id="quoteDelivery" class="form-grid"><div class="form-columns"><label>Distância consultada (km)<input name="distanceKm" type="number" min="0" max="1000" step="0.1" placeholder="Ex.: 5,2" value="'+(Number.isFinite(s.distanceKm)?s.distanceKm:"")+'"></label><label>Valor do frete (R$)<input name="fee" type="number" min="0" max="1000" step="0.01" required placeholder="0,00" value="'+(Number.isInteger(s.feeCents)?s.feeCents/100:"")+'"></label></div><button class="btn primary">Salvar cotação e preparar confirmação</button></form>':'')+
+    (active&&preview?'<section class="whatsapp-preview"><h4>Confirmar com cliente</h4><p>Revise a mensagem e o número antes de enviar. A aprovação será registrada em Minha conta.</p><pre>'+esc(preview)+'</pre><div class="quote-confirm-actions">'+(wa?'<a class="btn whatsapp-action" href="'+esc(wa)+'" target="_blank" rel="noopener noreferrer">Confirmar com cliente no WhatsApp ↗</a><small>Destino: +'+esc(phoneForOrder(o))+'</small>':'<p>WhatsApp indisponível: o cliente ainda não informou um número válido com autorização. Use o acompanhamento do site.</p>')+'<button class="small-action" id="copyQuote">Copiar mensagem</button></div></section>':'')+
+    (active&&s.stage==="accepted"&&o.status==="Em preparação"?'<button class="btn primary" id="requestDelivery">Registrar Uber solicitado (teste)</button>':'')+
+    (active&&s.stage==="accepted"&&o.status==="Simulado"?'<p>Frete aprovado. Marque o pedido como Em preparação para registrar a solicitação simulada.</p>':'')+
+    (active&&s.stage==="requested"?'<button class="btn primary" id="completeDelivery">Registrar entrega concluída (teste)</button>':'')+
+    '<details><summary>Histórico da entrega</summary><ol class="history-timeline">'+s.history.map(h=>'<li>'+esc(shippingLabel(h.stage))+(Number.isInteger(h.feeCents)?" · "+money(h.feeCents/100):"")+(Number.isFinite(h.distanceKm)?" · "+h.distanceKm.toLocaleString("pt-BR")+" km":"")+' · '+esc(new Date(h.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))+'</li>').join("")+'</ol></details><p class="quote-note">Demonstração: sem cobrança, sem despacho real e sem envio automático pelo WhatsApp.</p>';
   $("statusForm").before(section);
   let pickup=s.pickup||"";
-  if(!pickup){try{const config=await api("admin/delivery-settings");if(!section.isConnected)return;pickup=config.pickup;}catch(e){if(!section.isConnected)return;}}
+  if(!pickup||editable){try{const config=await api("admin/delivery-settings");if(!section.isConnected)return;pickup=config.pickup||pickup;}catch(e){if(!section.isConnected)return;}}
   if(!section.isConnected)return;
-  $("deliveryPickup").textContent=pickup||"Configure em Entregas.";
-  $("copyDelivery").onclick=async()=>{
-    const message="[DEMONSTRAÇÃO — NÃO SOLICITAR UBER REAL]\nPedido: "+o.id+"\nProdutos: "+(o.products||[]).join("; ")+"\nRetirada: "+(pickup||"Endereço ainda não definido")+"\nDestino: "+shippingDestination(s.destination)+"\nFrete: "+shippingMoney(s);
-    try{await navigator.clipboard.writeText(message);toast("Dados copiados. Não compartilhe dados pessoais fora do atendimento.");}catch{const box=document.createElement("textarea");box.readOnly=true;box.value=message;section.append(box);box.select();}
-  };
-  const update=async(action,button,feeCents)=>{
+  $("deliveryPickup").textContent=pickup||"Configure o endereço em Entregas.";
+  const route=directionsUrl(pickup,s.destination);if(route){$("deliveryRoute").href=route;$("deliveryRoute").hidden=false;}
+  const copy=async message=>{try{await navigator.clipboard.writeText(message);toast("Copiado.");}catch{const box=document.createElement("textarea");box.readOnly=true;box.value=message;section.append(box);box.select();}};
+  $("copyDelivery").onclick=()=>copy("[DEMONSTRAÇÃO] Pedido "+o.id+"\nProdutos: "+(o.products||[]).join("; ")+"\nRetirada: "+(pickup||"Não definida")+"\nDestino: "+shippingDestination(s.destination)+"\nFrete: "+shippingMoney(s));
+  if($("copyQuote"))$("copyQuote").onclick=()=>copy(preview);
+  const update=async(action,button,extra={})=>{
     if(button.disabled)return;button.disabled=true;
-    try{await api("admin/delivery",{id:o.id,revision:s.revision,action,...(feeCents!==undefined?{feeCents}:{})});await loadStore(true);overview=await api("admin/overview");$("adminModal").close();renderAdmin();toast("Entrega atualizada.");}
+    try{await api("admin/delivery",{id:o.id,revision:s.revision,action,...extra});await loadStore(true);overview=await api("admin/overview");renderAdmin();if(action==="quote"){record("orders",o.id);const confirmation=$("adminModal").querySelector(".whatsapp-preview");confirmation?.scrollIntoView({block:"nearest"});toast("Cotação salva. Revise e confirme com o cliente.");}else{$("adminModal").close();toast("Entrega atualizada.");}}
     catch(e){toast(e.message);}finally{button.disabled=false;}
   };
-  if($("quoteDelivery"))$("quoteDelivery").onsubmit=e=>{e.preventDefault();const value=Math.round(Number(new FormData(e.target).get("fee"))*100);if(!Number.isSafeInteger(value)||value<0||value>100000)return toast("Valor inválido.");update("quote",e.target.querySelector("button"),value);};
+  if($("quoteDelivery")){
+    const form=$("quoteDelivery"),fee=form.elements.fee;
+    form.addEventListener("input",()=>{const confirm=section.querySelector(".whatsapp-preview");if(confirm)confirm.hidden=true;});
+    fee.oninput=()=>{const n=Number(fee.value);$("quoteFee").textContent=fee.value!==""&&Number.isFinite(n)?money(n):"A cotar";$("quoteTotal").textContent=fee.value!==""&&Number.isFinite(n)?money((Math.round(o.total*100)+Math.round(n*100))/100):"A cotar";};
+    form.onsubmit=e=>{e.preventDefault();const value=Math.round(Number(fee.value)*100),raw=form.elements.distanceKm.value;
+      if(fee.value===""||!Number.isSafeInteger(value)||value<0||value>100000)return toast("Valor inválido.");
+      update("quote",form.querySelector("button"),{feeCents:value,...(raw!==""?{distanceKm:Number(raw)}:{})});};
+  }
   if($("requestDelivery"))$("requestDelivery").onclick=e=>update("request",e.target);
   if($("completeDelivery"))$("completeDelivery").onclick=e=>update("deliver",e.target);
 }
@@ -506,8 +528,8 @@ function record(t, id) {
   if(order&&["requested","delivered"].includes(x.shipping?.stage))opts=opts.filter(v=>v!=="Cancelado");
   let canceled = !opts.length;
   modal(
-    order ? "Detalhes do pedido" : "Detalhes da inscrição",
-    `<div class="detail-list"><div><b>${esc(x.id)}</b><br>${esc(x.name)} · ${formatDate(x.created)}</div><div><b>${order ? "Produtos" : "Oficina"}</b><br>${order ? (x.products || []).map(esc).join("<br>") : esc(x.course)}</div><div><b>Histórico de andamento</b><br>${(x.statusHistory?.length ? x.statusHistory : [{status:x.status,at:x.updated||x.created}]).map(v=>esc(v.status)+" · "+esc(new Date(v.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))).join("<br>")}</div><div><b>Avisos por e-mail</b><br>${x.notifyDemo?"Solicitados":"Não solicitados"}</div><div><b>Pagamento simulado</b><br>${esc(x.payment)} · ${money(x.total)}${order ? "<br>" + esc(x.delivery) : ""}</div>${order && x.contact ? "<div><b>Contato fictício</b><br>" + esc(x.contact) + "</div>" : ""}</div><form class="form-grid" id="statusForm" style="margin-top:15px">${
+    order ? "Pedido #" + x.id.slice(0,8) : "Detalhes da inscrição",
+    `<div class="detail-list"><div><b>${esc(x.id)}</b><br>${esc(x.name)} · ${formatDate(x.created)}</div><div><b>${order ? "Produtos" : "Oficina"}</b><br>${order ? (x.products || []).map(esc).join("<br>") : esc(x.course)}</div><div><b>Histórico de andamento</b><br>${(x.statusHistory?.length ? x.statusHistory : [{status:x.status,at:x.updated||x.created}]).map(v=>esc(v.status)+" · "+esc(new Date(v.at).toLocaleString("pt-BR",{timeZone:"America/Recife"}))).join("<br>")}</div><div><b>Avisos por e-mail</b><br>${x.notifyDemo?"Solicitados":"Não solicitados"}</div><div><b>Pagamento simulado</b><br>${esc(x.payment)} · ${money(x.total)}${order ? "<br>" + esc(x.delivery) : ""}</div>${order && x.contact ? "<div><b>Contato informado</b><br>" + esc(x.contact) + "</div>" : ""}</div><form class="form-grid" id="statusForm" style="margin-top:15px">${
       canceled
         ? "<p>"+(x.shipping&&["Simulado","Em preparação"].includes(x.status)?"Conclua a entrega antes de encerrar o pedido.":"Registro encerrado.")+"</p>"
         : selectField(
@@ -557,7 +579,7 @@ async function mutate(payload) {
 refresh().catch(e=>toast(e.message));
 $("logout").onclick = async () => {
   await api("logout", {});
-  location.replace("/");
+  location.replace("/admin-login.html");
 };
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) location.reload();

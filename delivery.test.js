@@ -89,3 +89,28 @@ test("novo pedido Uber exige endereço e inicia cotação sem alterar preço dos
  assert.equal(rows[0].total,20);assert.equal(rows[0].shipping.stage,"awaiting_quote");assert.equal(rows[0].shipping.feeCents,null);assert.equal(stock,3);
  assert.equal((await post({...body,destination})).status,200);assert.equal(stock,3);
 });
+
+test("distância consultada é associada à revisão da cotação",()=>{
+ const o=transition(sample(),"quote","admin",{feeCents:1234,distanceKm:5.7});
+ assert.equal(o.shipping.distanceKm,5.7);
+ assert.equal(o.shipping.history.at(-1).distanceKm,5.7);
+ assert.throws(()=>transition(sample(),"quote","admin",{feeCents:1234,distanceKm:-1}));
+ assert.equal(transition(o,"quote","admin",{feeCents:1000}).shipping.distanceKm,null);
+});
+test("WhatsApp exige autorização e número válido; mensagem inclui preço e aprovação",async()=>{
+ const {phoneForOrder,customerWhatsApp,quoteMessage,directionsUrl}=await import("./public/delivery-tools.js");
+ const {normalizeWhatsApp}=await import("./delivery.js");
+ const o={...transition(sample(),"quote","admin",{feeCents:1234,distanceKm:5.7}),name:"Cliente Teste",total:30,lines:[{name:"Caneta",qty:2,price:15}],contact:"(81) 99999-9999",whatsappConsent:true};
+ assert.equal(phoneForOrder(o),"5581999999999");
+ assert.equal(normalizeWhatsApp(o.contact),phoneForOrder(o));
+ assert.equal(customerWhatsApp({...o,whatsappConsent:false},"https://example.test"),null);
+ assert.equal(customerWhatsApp({...o,contact:"000000"},"https://example.test"),null);
+ const url=new URL(customerWhatsApp(o,"https://example.test"));
+ const msg=url.searchParams.get("text");
+ assert.equal(url.hostname,"wa.me");
+ assert.match(msg,/Caneta/);assert.match(msg,/42,34/);assert.match(msg,/12,34/);assert.match(msg,/5,7 km/);assert.match(msg,/aprova/);assert.match(msg,/#pedidos/);
+ assert.doesNotMatch(msg,/Rua de Teste|Rua de Retirada/);
+ assert.equal(quoteMessage({...o,shipping:{...o.shipping,stage:"accepted"}},"https://example.test"),null);
+ const route=new URL(directionsUrl(pickup,destination));assert.equal(route.hostname,"www.google.com");assert.match(route.searchParams.get("destination"),/Rua de Teste/);
+ assert.equal(directionsUrl("",destination),null);
+});

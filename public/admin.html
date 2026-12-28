@@ -6,7 +6,7 @@
     <title>Painel administrativo | Marília Papel e Arte</title>
     <link rel="icon" href="assets/logo.png" />
     <link rel="stylesheet" href="style.css?v=9" />
-    <link rel="stylesheet" href="admin.css?v=5" />
+    <link rel="stylesheet" href="admin.css?v=6" />
   </head>
   <body class="admin-page">
     <aside class="sidebar">
@@ -32,10 +32,10 @@
       <div class="admin-topbar">
         <a href="index.html" class="mobile-brand"
           ><img src="assets/logo.png" alt="Marília" /><b>Marília</b></a
-        ><span>Gestão da loja</span>
+        ><span id="adminSection">Gestão da loja</span>
         <div class="top-actions"><button id="activityButton" class="text-btn" aria-live="polite" hidden>Atividade</button>
           <a href="index.html" class="btn secondary">Ver loja</a
-          ><button id="logout" class="text-btn">Sair</button>
+          ><span id="adminIdentity" class="admin-identity"></span><button id="logout" class="text-btn">Sair</button>
         </div>
       </div>
       <div class="admin-content">
@@ -49,7 +49,7 @@
     <dialog id="adminModal"><div id="adminModalContent"></div></dialog>
     <div id="toast" role="status" hidden></div>
     <script src="data.js?v=6"></script>
-    <script src="admin.js?v=9"></script>
+    <script type="module" src="admin.js?v=10"></script>
   </body>
 </html>
 
