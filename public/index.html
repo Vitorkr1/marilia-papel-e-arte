@@ -8,32 +8,35 @@
   <meta name="theme-color" content="#152a58">
   <meta property="og:title" content="Marília Papel e Arte | Aldeia"><meta property="og:description" content="Papelaria, artigos de festa, confeitaria, descartáveis e oficinas criativas."><meta property="og:type" content="website"><meta name="twitter:card" content="summary"><link rel="icon" href="assets/logo.png">
   <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="storefront.css?v=1">
 </head>
 <body class="storefront">
-  <div class="announcement"><div class="wrap"><span>Marília Papel e Arte • Aldeia, PE</span><a href="https://wa.me/5581981552075" target="_blank" rel="noopener">Atendimento ao cliente ↗</a></div></div>
+  <div class="announcement"><div class="wrap"><span>Marília Papel e Arte · Aldeia, PE</span><span class="demo-tag">Loja em demonstração</span><a href="https://wa.me/5581981552075" target="_blank" rel="noopener noreferrer">Atendimento ↗</a></div></div>
   <header class="store-header">
     <div class="header-inner">
       <a class="brand" href="#inicio" aria-label="Marília Papel e Arte, início"><img class="brand-logo" src="assets/logo.png" alt=""><span><strong>marília<span>.</span></strong><small>PAPEL &amp; ARTE</small></span></a>
-      <form id="searchForm" class="search" role="search"><input id="search" aria-label="Buscar produtos" placeholder="Buscar por produto, categoria ou código"><button aria-label="Pesquisar"><span class="search-glyph" aria-hidden="true"></span></button></form>
+      <form id="searchForm" class="search" role="search"><input id="search" type="search" autocomplete="off" maxlength="100" aria-label="Buscar produtos" placeholder="O que você está procurando?"><button type="submit" aria-label="Pesquisar"><span class="search-glyph" aria-hidden="true"></span><span class="search-caption">Buscar</span></button></form>
       <div class="actions">
-        <a class="admin-top" hidden href="admin.html">Admin</a>
-        <button class="icon-btn account-trigger" id="accountBtn"><span class="outline-icon person-icon" aria-hidden="true"></span><small>Minha conta</small><span id="accountGreeting">Entrar ou cadastrar</span></button>
-        <button class="icon-btn cart-btn" id="cartBtn" aria-controls="drawer" aria-expanded="false"><span class="outline-icon bag-icon" aria-hidden="true"><b id="cartCount">0</b></span><small>Carrinho</small></button>
+        <a class="admin-top" hidden href="admin.html">Painel</a>
+        <button class="icon-btn account-trigger" id="accountBtn" aria-label="Minha conta"><span class="outline-icon person-icon" aria-hidden="true"></span><small>Minha conta</small><span id="accountGreeting">Entrar ou cadastrar</span></button>
+        <button class="icon-btn cart-btn" id="cartBtn" aria-label="Meu carrinho" aria-controls="drawer" aria-expanded="false"><span class="outline-icon bag-icon" aria-hidden="true"><b id="cartCount">0</b></span><small>Carrinho</small></button>
       </div>
     </div>
-    <div class="nav-shell"><nav id="storeNav" aria-label="Navegação da loja"><a href="#inicio">Início</a><a href="#produtos">Produtos</a><a href="#oficinas">Cursos e oficinas</a><a href="#conta">Minha conta</a></nav></div>
+    <div class="nav-shell"><nav id="storeNav" aria-label="Navegação da loja">
+      <details class="department-menu" id="departmentMenu"><summary><span class="menu-lines" aria-hidden="true"></span> Departamentos <span class="menu-chevron" aria-hidden="true"></span></summary><div class="department-dropdown"><a href="#produtos" data-cat="0">Todos os produtos <span aria-hidden="true">→</span></a><div id="navCategories"></div></div></details>
+      <a class="desktop-nav" href="#inicio">Início</a><a class="catalog-link" href="#produtos" data-cat="0">Todos os produtos</a><a class="nav-course" href="#oficinas">Cursos e oficinas</a><a class="desktop-nav nav-orders" href="#pedidos">Meus pedidos</a>
+    </nav></div>
   </header>
   <main id="storeMain">
     <section class="wrap home-intro" id="inicio">
-      <div class="hero"><div class="hero-copy"><span class="hero-kicker">PAPELARIA &amp; VARIEDADES</span><h1>Tudo para<br>as suas <em>ideias.</em></h1><p>Para criar, estudar, celebrar e cuidar de cada detalhe. Descubra um mundo de possibilidades na Marília.</p><div class="hero-buttons"><a class="btn primary" href="#produtos" data-cat="0">Explorar produtos <span aria-hidden="true">→</span></a></div></div><div class="hero-art"><img fetchpriority="high" src="assets/papelaria.jpg" alt="Materiais de papelaria coloridos"></div></div>
-      <a href="#oficinas" class="feature-tile"><img src="assets/cupcake.jpg" alt="Materiais para oficina de confeitaria"><div><h2>Aprenda na prática.</h2><span>Conheça as oficinas <b aria-hidden="true">→</b></span></div></a>
-    </section>
+      <div class="hero"><div class="hero-copy"><span class="hero-kicker">PAPELARIA · FESTAS · UTILIDADES</span><h1>Tudo para suas<br><em>melhores ideias.</em></h1><p>Do material escolar aos detalhes da sua festa. Encontre o que precisa em um só lugar.</p><div class="hero-buttons"><a class="btn primary" href="#produtos" data-cat="0">Explorar a loja <span aria-hidden="true">→</span></a></div></div><div class="hero-art"><img fetchpriority="high" src="assets/papelaria.jpg" alt="Materiais de papelaria coloridos"></div></div>
+        </section>
     <section class="wrap department-section" id="departamentos">
-      <div class="section-head"><h2>Encontre o que você precisa</h2><a class="text-btn" data-cat="0" href="#produtos">Ver todos →</a></div>
+      <div class="section-head"><h2>Compre por departamento</h2><a class="text-btn" data-cat="0" href="#produtos">Ver todos →</a></div>
       <div class="categories" id="categories"></div>
     </section>
     <section class="wrap section" id="produtos">
-      <div class="section-head catalog-heading"><div><p class="breadcrumb"><a href="#inicio">Início</a> / Produtos</p><h2 id="productsTitle">Todos os produtos</h2><p id="catalogCount" aria-live="polite"></p></div><button class="text-btn" id="allBtn">Ver catálogo completo →</button></div>
+      <div class="section-head catalog-heading"><div><p class="breadcrumb"><a href="#inicio">Início</a> / Produtos</p><h2 id="productsTitle">Produtos da loja</h2><p id="catalogCount" aria-live="polite"></p></div><button class="text-btn" id="allBtn">Ver catálogo completo →</button></div>
       <div class="catalog-layout"><aside class="catalog-sidebar" aria-label="Filtrar produtos"><h3>Departamentos</h3><div id="filters"></div><div class="catalog-note"><b>Precisa de ajuda?</b><p>Fale com a nossa equipe.</p><a href="https://wa.me/5581981552075" target="_blank" rel="noopener">WhatsApp ↗</a></div></aside>
         <div class="catalog-main"><div class="filterbar"><span>Catálogo de demonstração</span><label>Ordenar por <select id="sort" aria-label="Ordenar produtos"><option value="default">Mais relevantes</option><option value="asc">Menor preço</option><option value="desc">Maior preço</option></select></label></div><div class="products" id="products"><p class="empty">Carregando produtos…</p></div><div class="catalog-pager" id="catalogPager" aria-live="polite"></div></div>
       </div>
@@ -44,7 +47,7 @@
   </main>
   <footer><div class="wrap footer-grid"><div><div class="brand"><img class="brand-logo" src="assets/logo.png" alt=""><span><strong>marília<span>.</span></strong><small>PAPEL &amp; ARTE</small></span></div><p>Papelaria, festas e muito mais em Aldeia.</p></div><div><b>Loja</b><a href="#produtos" data-cat="0">Todos os produtos</a><a href="#oficinas">Cursos e oficinas</a><a href="#conta">Minha conta</a><a href="#pedidos">Meus pedidos</a></div><div><b>Atendimento</b><a href="https://wa.me/5581981552075" target="_blank" rel="noopener">WhatsApp comercial</a><a href="https://share.google/s4W05az5uJZfIMOPa" target="_blank" rel="noopener">Como chegar</a><a href="https://www.instagram.com/mariliapapeleartealdeia/" target="_blank" rel="noopener">Instagram</a><a href="/politicas.html">Privacidade e condições de uso</a><a hidden href="admin.html">Painel administrativo</a></div></div><div class="wrap footnote">Loja em demonstração · Não realiza cobranças reais.<span>Desenvolvido por CriaTech</span></div></footer>
   <div class="mobile-nav" aria-label="Atalhos da loja">
-    <a href="#inicio">Início</a><a href="#produtos" data-cat="0">Produtos</a><a href="#oficinas">Oficinas</a><a href="#conta">Minha conta</a>
+    <a href="#inicio"><span class="mobile-icon home-icon" aria-hidden="true"></span>Início</a><a href="#produtos" data-cat="0"><span class="mobile-icon grid-icon" aria-hidden="true"></span>Produtos</a><a href="#oficinas"><span class="mobile-icon book-icon" aria-hidden="true"></span>Oficinas</a><a href="#conta"><span class="mobile-icon person-icon outline-icon" aria-hidden="true"></span>Conta</a>
   </div>
     <button type="button" id="floatingCart" class="floating-cart" aria-controls="drawer" aria-expanded="false" hidden>
       <span class="floating-cart-icon" aria-hidden="true"><span class="outline-icon bag-icon"></span><span id="floatingCount" class="floating-count">0</span></span>
@@ -67,7 +70,7 @@
     <dialog id="modal"><div id="modalContent"></div></dialog>
     <div id="toast" role="status" hidden></div>
     <script src="data.js?v=6"></script>
-    <script src="app.js?v=10"></script>
+    <script src="app.js?v=11"></script>
   </body>
 </html>
 
