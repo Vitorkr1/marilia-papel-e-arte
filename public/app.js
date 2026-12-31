@@ -88,18 +88,12 @@ async function render() {
   catalogReady=true;
   syncCart();
   if (cat && !db.cats.some((c) => c.id === cat)) cat = 0;
-  $("storeNav").innerHTML =
-    '<a href="#inicio">Início</a><a href="#produtos" data-cat="0">Todos os produtos</a>' +
-    db.cats
-      .map((c) => `<a href="#produtos" data-cat="${c.id}">${esc(c.n)}</a>`)
-      .join("") +
-    '<a class="nav-course" href="#oficinas">Cursos e oficinas</a><a href="#pedidos">Meus pedidos</a>';
-  const shownView = document.body.dataset.view || "inicio";
-  document.querySelectorAll("#storeNav a").forEach(a=>{ if(a.hash==="#"+shownView && (!a.hasAttribute("data-cat") || Number(a.dataset.cat)===cat)) a.setAttribute("aria-current","page"); });
+  $("navCategories").innerHTML = db.cats.map(c=>`<a href="#produtos" data-cat="${c.id}">${esc(c.n)} <span aria-hidden="true">→</span></a>`).join("");
+  updateNavigation(document.body.dataset.view==="conta"?activeAccountTab:(document.body.dataset.view || "inicio"));
   $("categories").innerHTML = db.cats
     .map(
       (c) =>
-        `<button class="category" data-cat="${c.id}"><img src="${asset(c.img)}" alt=""><strong>${esc(c.n)} <span aria-hidden="true">↗</span></strong></button>`,
+        `<button class="category" data-cat="${c.id}"><img loading="lazy" decoding="async" src="${asset(c.img)}" alt=""><strong>${esc(c.n)} <span aria-hidden="true">→</span></strong></button>`,
     )
     .join("");
   $("filters").innerHTML = [{ id: 0, n: "Todos" }, ...db.cats]
@@ -112,7 +106,7 @@ async function render() {
     ? "Resultados para “" + query + "”"
     : cat
       ? catName(cat)
-      : "Todos os produtos";
+      : document.body.dataset.view === "inicio" ? "Produtos da loja" : "Todos os produtos";
   const pages=result.pages;
   page=result.page;
   $("catalogCount").textContent = result.total + (result.total === 1 ? " produto encontrado" : " produtos encontrados");
@@ -159,6 +153,7 @@ function renderCart() {
     : "";
 }
 function openCart() {
+  closeDepartments();
   if (!$("drawer").hidden) return;
   if (!catalogReady) return toast("Aguarde o carregamento dos produtos.");
   drawerReturnFocus = document.activeElement;
@@ -413,6 +408,19 @@ $("overlay").onclick = closeCart;
 $("allBtn").onclick = () => setCat(0);
 let activeAccountTab = "conta";
 const accountTabs = ["conta", "pedidos", "inscricoes", "seguranca"];
+function closeDepartments(){ $("departmentMenu").open=false; }
+function updateNavigation(view){
+  const account=accountTabs.includes(view);
+  document.querySelectorAll("#storeNav a,.mobile-nav a").forEach(a=>{
+    const target=a.hash.slice(1), category=a.hasAttribute("data-cat");
+    const mobile=a.closest(".mobile-nav");
+    const current=(target===view||(mobile&&target==="conta"&&account))&&(!category||mobile||Number(a.dataset.cat)===cat);
+    if(current)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
+  });
+  $("departmentMenu").classList.toggle("selected",view==="produtos"&&cat!==0);
+}
+document.addEventListener("click", e=>{if(!$("departmentMenu").contains(e.target))closeDepartments();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("departmentMenu").open){closeDepartments();$("departmentMenu").querySelector("summary").focus();}});
 function showView(view, push = true) {
   if (!["inicio","produtos","oficinas",...accountTabs].includes(view)) view = "inicio";
   if (push && location.hash !== "#" + view) history.pushState(null, "", "#" + view);
@@ -426,10 +434,10 @@ function showView(view, push = true) {
   $("oficinas").hidden = !["inicio","oficinas"].includes(view);
   $("conta").hidden = !account;
   $("atendimento").hidden = account;
-  document.querySelectorAll("#storeNav a,.mobile-nav a").forEach(a=>{
-    const current = a.hash === "#" + view && (!a.hasAttribute("data-cat") || Number(a.dataset.cat) === cat);
-    if(current) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current");
-  });
+  closeDepartments();
+  updateNavigation(view);
+  if(view==="inicio") $("productsTitle").textContent="Produtos da loja";
+  else if(view==="produtos" && !cat && !query) $("productsTitle").textContent="Todos os produtos";
   if (account) { activeAccountTab = view; accountView(); }
   window.scrollTo({top:0,behavior:"instant"});
 }
