@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#152a58">
   <meta property="og:title" content="Marília Papel e Arte | Aldeia"><meta property="og:description" content="Papelaria, artigos de festa, confeitaria, descartáveis e oficinas criativas."><meta property="og:type" content="website"><meta name="twitter:card" content="summary"><link rel="icon" href="assets/logo.png">
   <link rel="stylesheet" href="style.css?v=9">
-  <link rel="stylesheet" href="storefront.css?v=1">
+  <link rel="stylesheet" href="storefront.css?v=2">
 </head>
 <body class="storefront">
   <div class="announcement"><div class="wrap"><span>Marília Papel e Arte · Aldeia, PE</span><span class="demo-tag">Loja em demonstração</span><a href="https://wa.me/5581981552075" target="_blank" rel="noopener noreferrer">Atendimento ↗</a></div></div>
@@ -29,16 +29,35 @@
   </header>
   <main id="storeMain">
     <section class="wrap home-intro" id="inicio">
-      <div class="hero"><div class="hero-copy"><span class="hero-kicker">PAPELARIA · FESTAS · UTILIDADES</span><h1>Tudo para suas<br><em>melhores ideias.</em></h1><p>Do material escolar aos detalhes da sua festa. Encontre o que precisa em um só lugar.</p><div class="hero-buttons"><a class="btn primary" href="#produtos" data-cat="0">Explorar a loja <span aria-hidden="true">→</span></a></div></div><div class="hero-art"><img fetchpriority="high" src="assets/papelaria.jpg" alt="Materiais de papelaria coloridos"></div></div>
-        </section>
+      <div class="hero-carousel" id="heroCarousel" role="region" aria-roledescription="carrossel" aria-label="Destaques da loja">
+        <div class="hero slide hero-school" data-slide="0" role="group" aria-roledescription="slide" aria-label="1 de 3">
+          <div class="hero-copy"><span class="hero-kicker">Papelaria e material escolar</span><h1>Ideias que ganham <em>vida.</em></h1><p>Do primeiro rabisco ao projeto final, encontre tudo para sua rotina criativa.</p><div class="hero-buttons"><a class="btn primary" href="#produtos" data-cat="0">Explorar produtos <span aria-hidden="true">→</span></a></div></div>
+          <div class="hero-art"><img fetchpriority="high" src="assets/papelaria.jpg" alt="Cadernos, canetas e materiais coloridos"></div>
+        </div>
+        <div class="hero slide hero-party" data-slide="1" role="group" aria-roledescription="slide" aria-label="2 de 3" hidden>
+          <div class="hero-copy"><span class="hero-kicker">Festas e confeitaria</span><h2>Momentos mais <em>doces.</em></h2><p>Encontre detalhes especiais para preparar, decorar e celebrar.</p><div class="hero-buttons"><a class="btn primary" href="#produtos" data-cat="0">Conhecer a loja <span aria-hidden="true">→</span></a></div></div>
+          <div class="hero-art"><img loading="lazy" src="assets/confeitaria.jpg" alt="Cupcakes e acessórios de confeitaria"></div>
+        </div>
+        <div class="hero slide hero-workshop" data-slide="2" role="group" aria-roledescription="slide" aria-label="3 de 3" hidden>
+          <div class="hero-copy"><span class="hero-kicker">Cursos e oficinas</span><h2>Aprenda. Crie. <em>Inspire.</em></h2><p>Descubra novas técnicas e encontre espaço para sua criatividade.</p><div class="hero-buttons"><a class="btn primary" href="#oficinas">Ver oficinas <span aria-hidden="true">→</span></a></div></div>
+          <div class="hero-art"><img loading="lazy" src="assets/craft.jpg" alt="Materiais de artesanato"></div>
+        </div>
+        <div class="hero-controls">
+          <button type="button" class="carousel-arrow" data-hero-step="-1" aria-label="Destaque anterior">‹</button>
+          <div class="hero-dots" aria-label="Escolher destaque"><button type="button" data-slide-to="0" aria-label="Destaque 1" aria-current="true"></button><button type="button" data-slide-to="1" aria-label="Destaque 2"></button><button type="button" data-slide-to="2" aria-label="Destaque 3"></button></div>
+          <button type="button" class="carousel-arrow" data-hero-step="1" aria-label="Próximo destaque">›</button>
+          <button type="button" class="carousel-play" id="heroPlay" aria-label="Pausar destaques" aria-pressed="false">Ⅱ</button>
+        </div>
+      </div>
+    </section>
     <section class="wrap department-section" id="departamentos">
       <div class="section-head"><h2>Compre por departamento</h2><a class="text-btn" data-cat="0" href="#produtos">Ver todos →</a></div>
       <div class="categories" id="categories"></div>
     </section>
     <section class="wrap section" id="produtos">
-      <div class="section-head catalog-heading"><div><p class="breadcrumb"><a href="#inicio">Início</a> / Produtos</p><h2 id="productsTitle">Produtos da loja</h2><p id="catalogCount" aria-live="polite"></p></div><button class="text-btn" id="allBtn">Ver catálogo completo →</button></div>
+      <div class="section-head catalog-heading"><div><p class="breadcrumb"><a href="#inicio">Início</a> / Produtos</p><h2 id="productsTitle">Produtos da loja</h2><p id="catalogCount" aria-live="polite"></p></div><div class="shelf-actions"><button class="text-btn" id="allBtn">Ver catálogo completo →</button><div class="shelf-controls" id="shelfControls" hidden><button type="button" class="carousel-arrow" id="shelfPrev" aria-label="Produtos anteriores">‹</button><button type="button" class="carousel-arrow" id="shelfNext" aria-label="Próximos produtos">›</button><button type="button" class="carousel-play" id="shelfPlay" aria-label="Pausar carrossel de produtos" aria-pressed="false">Ⅱ</button></div></div></div>
       <div class="catalog-layout"><aside class="catalog-sidebar" aria-label="Filtrar produtos"><h3>Departamentos</h3><div id="filters"></div><div class="catalog-note"><b>Precisa de ajuda?</b><p>Fale com a nossa equipe.</p><a href="https://wa.me/5581981552075" target="_blank" rel="noopener">WhatsApp ↗</a></div></aside>
-        <div class="catalog-main"><div class="filterbar"><span>Catálogo de demonstração</span><label>Ordenar por <select id="sort" aria-label="Ordenar produtos"><option value="default">Mais relevantes</option><option value="asc">Menor preço</option><option value="desc">Maior preço</option></select></label></div><div class="products" id="products"><p class="empty">Carregando produtos…</p></div><div class="catalog-pager" id="catalogPager" aria-live="polite"></div></div>
+        <div class="catalog-main"><div class="filterbar"><span>Catálogo de demonstração</span><label>Ordenar por <select id="sort" aria-label="Ordenar produtos"><option value="default">Mais relevantes</option><option value="asc">Menor preço</option><option value="desc">Maior preço</option></select></label></div><div class="products" id="products"><p class="empty">Carregando produtos…</p></div><div id="shelfTrack" class="shelf-track" hidden aria-hidden="true"><span></span></div><div class="catalog-pager" id="catalogPager" aria-live="polite"></div></div>
       </div>
     </section>
     <section class="workshop-area" id="oficinas"><div class="wrap section"><div class="section-head"><div><h2>Cursos e oficinas</h2><p>Escolha uma turma e inscreva-se online.</p></div><span class="pill">Programação ilustrativa</span></div><div class="workshops" id="workshops"></div></div></section>
@@ -71,6 +90,7 @@
     <div id="toast" role="status" hidden></div>
     <script src="data.js?v=6"></script>
     <script src="app.js?v=11"></script>
+    <script src="showcase.js?v=1"></script>
   </body>
 </html>
 
