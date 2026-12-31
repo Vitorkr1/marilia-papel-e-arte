@@ -602,8 +602,8 @@ function login(create = false, message = "") {
     <form id="access" class="form-grid">${create ? '<label>Nome completo<input name="name" autocomplete="name" required maxlength="100"></label>' : ""}
     <label>E-mail<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="Seu e-mail"></label>
     <label>Senha<div class="password-field"><input id="accessPassword" name="password" autocomplete="${create ? "new-password" : "current-password"}" type="password" required minlength="12" maxlength="128" placeholder="Mínimo de 12 caracteres"><button id="togglePassword" type="button" class="text-btn" aria-pressed="false">Mostrar</button></div></label>
-    ${!create ? '<details class="mfa-login"><summary>Código de segurança (administrador)</summary><label>Código do autenticador ou de recuperação<input name="code" autocomplete="one-time-code" maxlength="24" placeholder="Código de segurança"></label></details>' : ""}
     <p class="auth-error" id="authError" role="alert" ${message ? "" : "hidden"}>${esc(message)}</p>
+    <a id="adminAccessLink" class="btn secondary" href="/admin-login.html" hidden>Acessar painel administrativo</a>
     <button class="btn primary" type="submit">${create ? "Criar minha conta" : "Entrar"}</button>
     ${!create && db.recoveryEnabled ? '<button type="button" class="text-btn" id="forgotPassword">Esqueci minha senha</button>' : ""}
     <button type="button" class="text-btn" data-switch="${create ? "login" : "register"}">${create ? "Já tenho conta · Entrar" : "Ainda não tem conta? Cadastre-se"}</button></form>`,
@@ -616,14 +616,16 @@ function login(create = false, message = "") {
     const btn = e.target.querySelector('button[type="submit"]');
     btn.disabled = true;
     $("authError").hidden = true;
+    $("adminAccessLink").hidden = true;
     try {
       await api(create ? "register" : "login", Object.fromEntries(new FormData(e.target)));
       await start(true);
       $("modal").close();
       if (!openLinkedCourse()) { if (!$("conta").hidden) { await accountView(); toast("Você entrou na loja"); } else if (qtyCount()) openCart(); else toast("Você entrou na loja"); }
     } catch (error) {
-      if(error.message.toLowerCase().includes("código") && document.querySelector(".mfa-login")) document.querySelector(".mfa-login").open=true;
-      $("authError").textContent = error.message;
+      const needsAdminVerification = !create && error.message === "Informe o código do autenticador ou de recuperação.";
+      $("adminAccessLink").hidden = !needsAdminVerification;
+      $("authError").textContent = needsAdminVerification ? "Use o painel administrativo para concluir o acesso com segurança." : error.message;
       $("authError").hidden = false;
     } finally {
       btn.disabled = false;
